@@ -158,6 +158,10 @@ body.nav-keys input.is-armed {
   outline-offset: 4px;
 }
 
+button.second {
+  border-bottom-color: transparent;
+}
+
 button.quiet {
   border-bottom-color: transparent;
   color: var(--dim);

@@ -175,16 +175,20 @@ export function createDpad(host = globalThis, opts = {}) {
       }
     },
 
+    /**
+     * The demo's handoff. On dpad, window.dpad and window.Z2H are one object,
+     * and purchase() buys the game it runs in, which for the demo is the demo.
+     * openFullGame() opens the linked full game's page, so it always wins.
+     * purchase() is only for a host without openFullGame.
+     */
     async openFull() {
       if (!legacy) return "fallback";
       try {
-        if (typeof sdk?.purchase === "function") {
-          const ok = await sdk.purchase();
-          return ok ? "purchased" : "cancelled";
-        }
-        if (typeof legacy.openFullGame === "function") {
-          legacy.openFullGame();
-          return "opened";
+        const host = typeof legacy.openFullGame === "function" ? legacy
+          : typeof sdk?.openFullGame === "function" ? sdk : null;
+        if (host) {
+          const ok = await host.openFullGame();
+          return ok === false ? "fallback" : "opened";
         }
         if (typeof legacy.purchase === "function") {
           const ok = await legacy.purchase();

@@ -1800,6 +1800,8 @@ function paintCard() {
   ui.full.hidden = run.phase !== "demo" && run.phase !== "free";
   const canNext = run.phase === "victory" && run.mode === "practice" && run.route.index < availableLast();
   ui.nextRoute.hidden = !canNext;
+  // One underlined action per card: the way forward, when there is one.
+  ui.again.classList.toggle("second", !ui.full.hidden || canNext);
   const whole = run.mode === "heist" && heist;
   const stats = whole ? heist : run.stats;
   const time = whole ? heist.time : run.time;
