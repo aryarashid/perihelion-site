@@ -1,0 +1,199 @@
+import { MARK } from "./save.js";
+
+/**
+ * Optional dpad SDK bridge (cloud saves, achievements, leaderboards, checkout).
+ * Runs only when hosted on dpad (`window.dpad` or `window.Z2H`) and never on iOS.
+ * Every call is guarded so signed-out, offline, or standalone play never stalls.
+ */
+
+export const LEADERBOARD_SCORE = "heist_score";
+export const LEADERBOARD_TIME = "heist_time";
+const SAVE_MIN_INTERVAL_MS = 2000;
+
+export function markIdsFor(trophies) {
+  const ids = [];
+  for (const [id, bit] of Object.entries(MARK)) {
+    if (trophies & bit) ids.push(id);
+  }
+  return ids;
+}
+
+export function createDpad(host = globalThis, opts = {}) {
+  const native = Boolean(host?.perihelionNative);
+  const sdk = !native ? (host?.dpad || null) : null;
+  const legacy = !native ? (host?.Z2H || host?.dpad || null) : null;
+  const active = Boolean(!native && (sdk || legacy));
+  const minInterval = opts.minSaveIntervalMs ?? SAVE_MIN_INTERVAL_MS;
+
+  let initialized = false;
+  let signedIn = false;
+  let statsReady = false;
+  let readyReported = false;
+  let lastSavedAt = 0;
+  let lastSavedJson = "";
+  let pendingJson = null;
+  let saveTimer = null;
+  let pendingTrophies = 0;
+  const leaderboards = new Map();
+
+  async function ensureLeaderboard(id) {
+    if (!sdk || !signedIn || typeof sdk.getLeaderboard !== "function") return null;
+    if (leaderboards.has(id)) return leaderboards.get(id);
+    try {
+      const res = await sdk.getLeaderboard(id);
+      const lbId = res?.success && res.data?.id ? res.data.id : null;
+      leaderboards.set(id, lbId);
+      return lbId;
+    } catch {
+      leaderboards.set(id, null);
+      return null;
+    }
+  }
+
+  function flushMarks(trophies) {
+    if (!sdk || !statsReady || typeof sdk.setAchievement !== "function") return;
+    let changed = false;
+    for (const id of markIdsFor(trophies)) {
+      try {
+        if (sdk.getAchievement?.(id)) continue;
+        if (sdk.setAchievement(id)) changed = true;
+      } catch {
+        /* ignore unknown or unavailable achievement IDs */
+      }
+    }
+    if (changed) {
+      try { sdk.storeStats?.(); } catch { /* ignore */ }
+    }
+  }
+
+  async function writeCloudNow(json) {
+    if (!sdk || !signedIn || typeof sdk.saves?.save !== "function") return false;
+    if (!json || json === lastSavedJson) return false;
+    lastSavedAt = Date.now();
+    lastSavedJson = json;
+    try {
+      await sdk.saves.save(json);
+      return true;
+    } catch {
+      lastSavedJson = "";
+      return false;
+    }
+  }
+
+  function scheduleSave(json) {
+    if (!sdk || !signedIn || typeof sdk.saves?.save !== "function") return;
+    if (!json || json === lastSavedJson) return;
+    pendingJson = json;
+    const wait = Math.max(0, lastSavedAt + minInterval - Date.now());
+    if (saveTimer !== null) return;
+    if (wait === 0) {
+      const next = pendingJson;
+      pendingJson = null;
+      void writeCloudNow(next);
+      return;
+    }
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      const next = pendingJson;
+      pendingJson = null;
+      if (next) void writeCloudNow(next);
+    }, wait);
+  }
+
+  return {
+    active,
+    async init({ onCloudSave, trophies = 0 } = {}) {
+      pendingTrophies |= trophies;
+      if (!sdk || initialized || typeof sdk.init !== "function") return { player: null };
+      initialized = true;
+      let player = null;
+      try {
+        const res = await sdk.init();
+        player = res?.player || null;
+        signedIn = Boolean(player);
+      } catch {
+        return { player: null };
+      }
+      if (!signedIn) return { player: null };
+
+      if (typeof sdk.saves?.load === "function") {
+        try {
+          const raw = await sdk.saves.load();
+          if (typeof raw === "string" && raw) {
+            lastSavedJson = raw;
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object") onCloudSave?.(parsed);
+          }
+        } catch {
+          /* cloud save unavailable or malformed; stay playable */
+        }
+      }
+
+      if (typeof sdk.requestStats === "function") {
+        try {
+          const res = await sdk.requestStats();
+          if (res?.success) {
+            statsReady = true;
+            flushMarks(pendingTrophies);
+          }
+        } catch {
+          /* achievements unavailable */
+        }
+      }
+      return { player };
+    },
+
+    markReady() {
+      if (readyReported || !sdk || typeof sdk.loadComplete !== "function") return;
+      readyReported = true;
+      try { sdk.loadComplete(); } catch { /* ignore */ }
+    },
+
+    saveCloud(json) {
+      scheduleSave(json);
+    },
+
+    syncMarks(trophies) {
+      pendingTrophies |= trophies;
+      flushMarks(pendingTrophies);
+    },
+
+    async submitHeist({ score = 0, time = 0, complete = false, routes = 0 } = {}) {
+      if (!sdk || !signedIn || typeof sdk.uploadLeaderboardScore !== "function") return;
+      const points = Math.round(score);
+      if (points > 0) {
+        const id = await ensureLeaderboard(LEADERBOARD_SCORE);
+        if (id) {
+          try { await sdk.uploadLeaderboardScore(id, points, true, undefined, { routes, complete }); } catch { /* ignore */ }
+        }
+      }
+      if (complete && time > 0) {
+        const id = await ensureLeaderboard(LEADERBOARD_TIME);
+        if (id) {
+          try { await sdk.uploadLeaderboardScore(id, Math.round(time * 1000), true, undefined, { score: points }); } catch { /* ignore */ }
+        }
+      }
+    },
+
+    async openFull() {
+      if (!legacy) return "fallback";
+      try {
+        if (typeof sdk?.purchase === "function") {
+          const ok = await sdk.purchase();
+          return ok ? "purchased" : "cancelled";
+        }
+        if (typeof legacy.openFullGame === "function") {
+          legacy.openFullGame();
+          return "opened";
+        }
+        if (typeof legacy.purchase === "function") {
+          const ok = await legacy.purchase();
+          return ok === false ? "cancelled" : "purchased";
+        }
+      } catch {
+        return "fallback";
+      }
+      return "fallback";
+    },
+  };
+}
