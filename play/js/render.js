@@ -126,9 +126,13 @@ function materialTexture(gl, pixels, srgb, fallback) {
   return tex;
 }
 
-async function uploadPart(gl, part, gate) {
+async function uploadPart(gl, part, gate, isAlive) {
   const m = part.material;
   const maps = await Promise.all([m.baseColorImage, m.metalRoughImage, m.normalImage, m.emissiveImage].map(decodeMap));
+  if (isAlive && !isAlive()) {
+    for (const image of maps) image?.close();
+    return null;
+  }
   const textures = maps.map((image, i) => materialTexture(gl, image, i === 0 || i === 3,
     i === 2 ? [128, 128, 255, 255] : [255, 255, 255, 255]));
   const mesh = streamBuffer(gl, [3, 3, 2]);
@@ -289,7 +293,7 @@ function spearTip(leg) {
   return out.reverse();
 }
 
-export function createRenderer(canvas) {
+export function createRenderer(canvas, { loadModels: fetchModels = loadModels } = {}) {
   const gl = canvas.getContext("webgl2", {
     alpha: false,
     antialias: false,
@@ -297,7 +301,7 @@ export function createRenderer(canvas) {
     stencil: false,
     powerPreference: "high-performance",
   });
-  if (!gl) return { ok: false, reason: "webgl2", draw() {}, setQuality() {} };
+  if (!gl || gl.isContextLost()) return { ok: false, reason: "webgl2", draw() {}, setQuality() {}, dispose() {} };
 
   const floatOk = Boolean(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
   let prog;
@@ -321,16 +325,19 @@ export function createRenderer(canvas) {
   } catch (error) {
     // A GLSL mistake must not read as a browser without WebGL2.
     console.error("Perihelion shader error.", error);
-    return { ok: false, reason: "shader", error, draw() {}, setQuality() {} };
+    return { ok: false, reason: "shader", error, draw() {}, setQuality() {}, dispose() {} };
   }
 
+  let alive = true;
+  const isAlive = () => alive && !gl.isContextLost();
   const models = new Map();
   const debrisModels = new Map();
   let loadingModels = false;
   function startModels() {
-    if (loadingModels) return;
+    if (loadingModels || !isAlive()) return;
     loadingModels = true;
-    loadModels((name, parsed) => {
+    fetchModels((name, parsed) => {
+      if (!isAlive()) return;
       if (name === "rock" || name === "shard") {
         const mesh = meshBuffer(gl,debrisMesh(parsed.parts));
         mesh.instances = gl.createBuffer();
@@ -344,8 +351,10 @@ export function createRenderer(canvas) {
         gl.bindVertexArray(null);
         debrisModels.set(name,mesh);
       }
-      Promise.all(parsed.parts.map((part) => uploadPart(gl, part, name === "gate")))
-        .then((parts) => models.set(name, parts))
+      Promise.all(parsed.parts.map((part) => uploadPart(gl, part, name === "gate", isAlive)))
+        .then((parts) => {
+          if (isAlive() && parts.every(Boolean)) models.set(name, parts);
+        })
         .catch((error) => console.info(`Perihelion: skipping ${name}: ${error.message}`));
     });
   }
@@ -614,6 +623,7 @@ export function createRenderer(canvas) {
   let flightRate = 1;
 
   function draw(scene, cssW, cssH, dpr) {
+    if (!isAlive()) return;
     const w = Math.max(2, Math.floor(cssW * dpr * quality.scale));
     const h = Math.max(2, Math.floor(cssH * dpr * quality.scale));
     if (canvas.width !== w || canvas.height !== h) {
@@ -1230,6 +1240,9 @@ export function createRenderer(canvas) {
   return {
     ok: true,
     draw,
+    dispose() {
+      alive = false;
+    },
     setQuality(next) {
       quality = next;
     },
@@ -1243,5 +1256,40 @@ export function createRenderer(canvas) {
         gpu: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : "",
       };
     },
+  };
+}
+
+/**
+ * Handle WebGL2 context loss and restoration on a canvas by disposing the dead
+ * renderer and installing a freshly created one when the context returns.
+ */
+export function attachContextRecovery(canvas, {
+  create = createRenderer,
+  getRenderer,
+  setRenderer,
+  onLost,
+  onRestored,
+  onFailed,
+}) {
+  const handleLost = (event) => {
+    event.preventDefault();
+    getRenderer()?.dispose?.();
+    onLost?.();
+  };
+  const handleRestored = () => {
+    getRenderer()?.dispose?.();
+    const next = create(canvas);
+    if (next.ok) {
+      setRenderer(next);
+      onRestored?.(next);
+    } else {
+      onFailed?.(next);
+    }
+  };
+  canvas.addEventListener("webglcontextlost", handleLost);
+  canvas.addEventListener("webglcontextrestored", handleRestored);
+  return () => {
+    canvas.removeEventListener("webglcontextlost", handleLost);
+    canvas.removeEventListener("webglcontextrestored", handleRestored);
   };
 }

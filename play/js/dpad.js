@@ -1,4 +1,4 @@
-import { MARK } from "./save.js";
+import { isValidSave, MARK } from "./save.js";
 
 /**
  * Optional dpad SDK bridge (cloud saves, achievements, leaderboards, checkout).
@@ -27,6 +27,7 @@ export function createDpad(host = globalThis, opts = {}) {
 
   let initialized = false;
   let signedIn = false;
+  let cloudReady = false;
   let statsReady = false;
   let readyReported = false;
   let lastSavedAt = 0;
@@ -66,9 +67,18 @@ export function createDpad(host = globalThis, opts = {}) {
     }
   }
 
+  function isValidSaveJson(json) {
+    if (typeof json !== "string" || !json) return false;
+    try {
+      return isValidSave(JSON.parse(json));
+    } catch {
+      return false;
+    }
+  }
+
   async function writeCloudNow(json) {
-    if (!sdk || !signedIn || typeof sdk.saves?.save !== "function") return false;
-    if (!json || json === lastSavedJson) return false;
+    if (!sdk || !signedIn || !cloudReady || typeof sdk.saves?.save !== "function") return false;
+    if (!isValidSaveJson(json) || json === lastSavedJson) return false;
     lastSavedAt = Date.now();
     lastSavedJson = json;
     try {
@@ -81,9 +91,10 @@ export function createDpad(host = globalThis, opts = {}) {
   }
 
   function scheduleSave(json) {
-    if (!sdk || !signedIn || typeof sdk.saves?.save !== "function") return;
-    if (!json || json === lastSavedJson) return;
+    if (!sdk || typeof sdk.saves?.save !== "function") return;
+    if (!isValidSaveJson(json) || json === lastSavedJson) return;
     pendingJson = json;
+    if (!signedIn || !cloudReady) return;
     const wait = Math.max(0, lastSavedAt + minInterval - Date.now());
     if (saveTimer !== null) return;
     if (wait === 0) {
@@ -112,20 +123,47 @@ export function createDpad(host = globalThis, opts = {}) {
         player = res?.player || null;
         signedIn = Boolean(player);
       } catch {
+        pendingJson = null;
         return { player: null };
       }
-      if (!signedIn) return { player: null };
+      if (!signedIn) {
+        pendingJson = null;
+        return { player: null };
+      }
 
       if (typeof sdk.saves?.load === "function") {
         try {
           const raw = await sdk.saves.load();
-          if (typeof raw === "string" && raw) {
-            lastSavedJson = raw;
+          if (raw === null) {
+            cloudReady = true;
+            if (pendingJson) {
+              const next = pendingJson;
+              pendingJson = null;
+              scheduleSave(next);
+            }
+          } else if (typeof raw === "string" && raw) {
             const parsed = JSON.parse(raw);
-            if (parsed && typeof parsed === "object") onCloudSave?.(parsed);
+            if (isValidSave(parsed) && typeof onCloudSave === "function") {
+              lastSavedJson = raw;
+              // Drop any snapshot queued before or during merge; only a fresh
+              // snapshot returned by the completed merge is flushed.
+              pendingJson = null;
+              const mergedJson = await onCloudSave(parsed);
+              pendingJson = null;
+              cloudReady = true;
+              if (typeof mergedJson === "string" && mergedJson) {
+                scheduleSave(mergedJson);
+              }
+            } else {
+              pendingJson = null;
+            }
+          } else {
+            pendingJson = null;
           }
         } catch {
-          /* cloud save unavailable or malformed; stay playable */
+          lastSavedJson = "";
+          pendingJson = null;
+          /* cloud save unavailable or malformed; stay playable without overwriting cloud */
         }
       }
 

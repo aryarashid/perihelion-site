@@ -30,27 +30,89 @@ export const MARK = Object.fromEntries([
 export const TOLD = { open: 1, end: 2 };
 
 const QUALITY_CHOICES = ["auto", "full", "light"];
+const SAVE_KEYS = [
+  "best", "bestTime", "cleared", "trophies", "story",
+  "volume", "music", "shake", "haptics", "hints", "quality", "routes",
+];
+const SAVE_KEY_SET = new Set(SAVE_KEYS);
+const ROUTE_KEY_SET = new Set(["score", "time"]);
 
 function clamp01(n, fallback) {
   return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;
+}
+
+function nonNegFinite(v) {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}
+
+/** Non-negative 31-bit mask that bitwise `|` in `mergeSave` preserves without sign flip. */
+function bitmask31(v) {
+  return Number.isInteger(v) && v >= 0 && v <= 0x7fffffff;
+}
+
+function sanitizeNonNeg(n) {
+  const v = Number(n);
+  return Number.isFinite(v) && v >= 0 ? v : 0;
+}
+
+function sanitizeMask(n) {
+  const v = Number(n);
+  return Number.isInteger(v) && v >= 0 && v <= 0x7fffffff ? v : 0;
+}
+
+/**
+ * True when `parsed` is a plain save object with at least one recognized save
+ * field, no unrecognized fields at top or route level, and all present fields
+ * matching the save schema. Older saves may omit known fields; malformed,
+ * unrecognized, or out-of-range fields return false so callers never overwrite
+ * an unread or corrupted cloud slot.
+ */
+export function isValidSave(parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const keys = Object.keys(parsed);
+  if (!keys.length || keys.some((key) => !SAVE_KEY_SET.has(key))) return false;
+  if (!keys.some((key) => parsed[key] !== undefined)) return false;
+  if (parsed.best !== undefined && !nonNegFinite(parsed.best)) return false;
+  if (parsed.bestTime !== undefined && !nonNegFinite(parsed.bestTime)) return false;
+  if (parsed.cleared !== undefined && !bitmask31(parsed.cleared)) return false;
+  if (parsed.trophies !== undefined && !bitmask31(parsed.trophies)) return false;
+  if (parsed.story !== undefined && !bitmask31(parsed.story)) return false;
+  if (parsed.volume !== undefined && !(typeof parsed.volume === "number" && Number.isFinite(parsed.volume) && parsed.volume >= 0 && parsed.volume <= 1)) return false;
+  if (parsed.music !== undefined && !(typeof parsed.music === "number" && Number.isFinite(parsed.music) && parsed.music >= 0 && parsed.music <= 1)) return false;
+  if (parsed.shake !== undefined && typeof parsed.shake !== "boolean") return false;
+  if (parsed.haptics !== undefined && typeof parsed.haptics !== "boolean") return false;
+  if (parsed.hints !== undefined && typeof parsed.hints !== "boolean") return false;
+  if (parsed.quality !== undefined && !QUALITY_CHOICES.includes(parsed.quality)) return false;
+  if (parsed.routes !== undefined) {
+    if (!parsed.routes || typeof parsed.routes !== "object" || Array.isArray(parsed.routes)) return false;
+    for (const rec of Object.values(parsed.routes)) {
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) return false;
+      const rKeys = Object.keys(rec);
+      if (!rKeys.length || rKeys.some((key) => !ROUTE_KEY_SET.has(key))) return false;
+      if (rec.score === undefined && rec.time === undefined) return false;
+      if (rec.score !== undefined && !nonNegFinite(rec.score)) return false;
+      if (rec.time !== undefined && !nonNegFinite(rec.time)) return false;
+    }
+  }
+  return true;
 }
 
 /** Accepts anything `JSON.parse` can return, including an older save. */
 export function normalize(parsed) {
   const p = parsed && typeof parsed === "object" ? parsed : {};
   const routes = {};
-  if (p.routes && typeof p.routes === "object") {
+  if (p.routes && typeof p.routes === "object" && !Array.isArray(p.routes)) {
     for (const [id, rec] of Object.entries(p.routes)) {
-      if (!rec || typeof rec !== "object") continue;
-      routes[id] = { score: Number(rec.score) || 0, time: Number(rec.time) || 0 };
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) continue;
+      routes[id] = { score: sanitizeNonNeg(rec.score), time: sanitizeNonNeg(rec.time) };
     }
   }
   return {
-    best: Number(p.best) || 0,
-    bestTime: Number(p.bestTime) || 0,
-    cleared: Number(p.cleared) || 0,
-    trophies: Number(p.trophies) || 0,
-    story: Number(p.story) || 0,
+    best: sanitizeNonNeg(p.best),
+    bestTime: sanitizeNonNeg(p.bestTime),
+    cleared: sanitizeMask(p.cleared),
+    trophies: sanitizeMask(p.trophies),
+    story: sanitizeMask(p.story),
     volume: clamp01(p.volume, 0.8),
     music: clamp01(p.music, 0.7),
     shake: p.shake !== false,

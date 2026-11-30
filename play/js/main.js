@@ -3,7 +3,7 @@ import { basis, chasePose, mulMatPoint, orbitPose, perspective, pickByDir, viewF
 import { createDpad } from "./dpad.js";
 import { DEMO_LAST, createEditionState, heistContinues, lastRoute } from "./edition.js";
 import { createNativeStorage, postNative, storeLine } from "./native.js";
-import { createRenderer, QUALITY } from "./render.js";
+import { attachContextRecovery, createRenderer, QUALITY } from "./render.js";
 import { actOf, ACTS, ROUTES, STORY, titleScene } from "./routes.js";
 import { createSave, MARK, MARKS, mergeSave, nextQuality, recordRoute, TOLD } from "./save.js";
 import { buildScene } from "./scene.js";
@@ -51,7 +51,7 @@ const MENU_GUARD = 0.4;
 
 const params = new URLSearchParams(location.search);
 const canvas = document.querySelector("#sky");
-const renderer = createRenderer(canvas);
+let renderer = createRenderer(canvas);
 const audio = createAudio();
 // On iPhone, music from another app stands in for the soundtrack while it plays.
 if (native?.otherAudio) audio.setOtherAudio(true);
@@ -101,6 +101,7 @@ let mode = "title";
 let sheet = "";
 let unlockOffer = false;
 let readySent = false;
+let contextLost = false;
 let run = null;
 let heist = null;
 let guide = null;
@@ -227,13 +228,13 @@ dpad.init({
     Object.assign(save, merged);
     store.persist();
     dpad.syncMarks(save.trophies);
-    dpad.saveCloud(JSON.stringify(save));
     if (mode === "open" && (save.story & TOLD.open)) closeOpen();
     if (mode === "title") {
       buildRoutes();
       buildMarks();
       paintBest();
     }
+    return JSON.stringify(save);
   },
 });
 
@@ -366,10 +367,28 @@ window.addEventListener("touchmove", (event) => {
 document.addEventListener("gesturestart", (event) => event.preventDefault());
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 document.addEventListener("selectstart", (event) => event.preventDefault());
-canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
-canvas.addEventListener("webglcontextrestored", () => {
-  // dpad forbids page reloads inside the game frame.
-  if (!dpad.active) location.reload();
+attachContextRecovery(canvas, {
+  getRenderer: () => renderer,
+  setRenderer: (next) => { renderer = next; },
+  onLost() {
+    contextLost = true;
+    if (flying()) pause();
+  },
+  onRestored(next) {
+    contextLost = false;
+    next.setQuality(QUALITY[tier]);
+    ui.fail.hidden = true;
+    if (mode === "pause") armedMenu = "";
+  },
+  onFailed(next) {
+    if (!dpad.active) {
+      location.reload();
+      return;
+    }
+    contextLost = true;
+    renderer = next;
+    ui.fail.hidden = false;
+  },
 });
 
 const CODE_BY_WHICH = {
@@ -541,7 +560,7 @@ if (params.has("debug")) {
     get kick() { return fx.kick; },
     get heat() { return lensHeat(); },
     get tightening() { return Boolean(run?.tightening); },
-    renderer,
+    get renderer() { return renderer; },
     save,
   };
   // `?debug&route=<id>` opens on that route alone. `?debug&from=<id>` starts the heist there.
@@ -562,9 +581,9 @@ function frame(now) {
   watchFrame(real);
   pollPad();
   padMenus();
-  if (mode === "run") tickRun(real);
-  else camAngle += real * (reduced ? 0.05 : 0.18);
-  if (mode === "open" && tickTale(real)) closeOpen();
+  if (mode === "run" && !contextLost) tickRun(real);
+  else if (!contextLost) camAngle += real * (reduced ? 0.05 : 0.18);
+  if (mode === "open" && !contextLost && tickTale(real)) closeOpen();
   tap = false;
   tickFx(real);
   updateCamera(real);
@@ -1163,7 +1182,7 @@ function pause() {
 }
 
 function resume() {
-  if (mode !== "pause" || !run) return;
+  if (mode !== "pause" || !run || contextLost || !renderer.ok) return;
   mode = "run";
   run.phase = pausedPhase;
   if (pausedPhase === "play" && run.holding) {
@@ -1680,6 +1699,7 @@ function paint(dt) {
   ui.settings.hidden = !settingsOn;
   ui.card.hidden = !cardOn;
   ui.pause.hidden = !pauseOn;
+  ui.resume.disabled = contextLost || !renderer.ok;
   ui.hud.hidden = !hudOn;
   ui.tale.hidden = !taleOn;
   ui.openFly.hidden = mode !== "open";
