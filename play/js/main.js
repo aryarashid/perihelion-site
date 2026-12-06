@@ -2023,6 +2023,8 @@ function paint(dt) {
   ui.resume.disabled = contextLost || !renderer.ok;
   ui.hud.hidden = !hudOn;
   ui.tale.hidden = !taleOn;
+  const taleTab = taleOn && ui.tale.scrollHeight > ui.tale.clientHeight + 1 ? 0 : -1;
+  if (ui.tale.tabIndex !== taleTab) ui.tale.tabIndex = taleTab;
   ui.openFly.hidden = mode !== "open";
   ui.scrim.hidden = hudOn || landing || mode === "open";
   if (hudOn) paintHud(dt);

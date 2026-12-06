@@ -35,6 +35,10 @@ html, body {
   touch-action: none;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 canvas {
   position: fixed;
   inset: 0;
@@ -152,9 +156,13 @@ button:active {
   transform: scale(0.96);
 }
 
-a:focus-visible, button:focus-visible, input:focus-visible {
+a:focus-visible, button:focus-visible, input:focus-visible, #tale:focus-visible {
   outline: 2px solid var(--bone);
   outline-offset: 4px;
+}
+
+#tale:focus-visible {
+  outline-offset: 2px;
 }
 
 body:not(.nav-keys) button:focus:not(:focus-visible) {
@@ -588,6 +596,8 @@ input[type="range"] {
   bottom: max(28px, env(safe-area-inset-bottom));
   width: min(30rem, calc(100vw - max(28px, env(safe-area-inset-left)) - max(28px, env(safe-area-inset-right)) - 9.5rem));
   max-height: calc(100% - max(28px, env(safe-area-inset-top)) - max(28px, env(safe-area-inset-bottom)));
+  /* Room for the 6 px entry shift on the last line so non-overflowing screens do not gain a phantom scrollbar. */
+  padding-bottom: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
   pointer-events: auto;
@@ -693,17 +703,22 @@ input[type="range"] {
   outline-offset: 2px;
 }
 
-#ui:has(> #fail:not([hidden])) > .panel {
+#ui:has(> #fail:not([hidden])) > .panel,
+#ui:has(> #fail:not([hidden])) > #tale {
   top: calc(max(22px, env(safe-area-inset-top)) + min(4.5rem, 40vh) + 8px);
+  max-height: none;
+}
+
+#ui:has(> #fail:not([hidden])) > .panel {
   bottom: max(12px, env(safe-area-inset-bottom));
   margin-top: 0;
   margin-bottom: 0;
   height: auto;
-  max-height: none;
 }
 
 @supports (top: anchor(bottom)) {
-  #ui:has(> #fail:not([hidden])) > .panel {
+  #ui:has(> #fail:not([hidden])) > .panel,
+  #ui:has(> #fail:not([hidden])) > #tale {
     position-anchor: --fail-banner;
     top: calc(anchor(bottom) + 8px);
   }
@@ -1044,12 +1059,14 @@ input[type="range"] {
     padding: 0.35rem 0.5rem;
   }
 
-  #ui:has(> #fail:not([hidden])) > .panel {
+  #ui:has(> #fail:not([hidden])) > .panel,
+  #ui:has(> #fail:not([hidden])) > #tale {
     top: calc(max(6px, env(safe-area-inset-top)) + min(4.5rem, 40vh) + 8px);
   }
 
   @supports (top: anchor(bottom)) {
-    #ui:has(> #fail:not([hidden])) > .panel {
+    #ui:has(> #fail:not([hidden])) > .panel,
+    #ui:has(> #fail:not([hidden])) > #tale {
       top: calc(anchor(bottom) + 8px);
     }
   }
@@ -1181,7 +1198,7 @@ input[type="range"] {
     text-decoration: underline;
   }
 
-  a:focus-visible, button:focus-visible, input:focus-visible, body.nav-keys .is-armed {
+  a:focus-visible, button:focus-visible, input:focus-visible, #tale:focus-visible, body.nav-keys .is-armed {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
