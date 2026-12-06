@@ -175,6 +175,14 @@ export function createSave(key, storage) {
   return {
     data,
     persist() {
+      // Another tab may have saved since this one loaded. Fold its progress in
+      // so this write never rolls back a cleared route, mark, or best.
+      try {
+        const stored = JSON.parse(storage.getItem(key) || "null");
+        if (stored && typeof stored === "object") Object.assign(data, mergeSave(data, stored));
+      } catch {
+        /* unreadable or corrupt: write this session's copy as before */
+      }
       try {
         storage.setItem(key, JSON.stringify(data));
       } catch {

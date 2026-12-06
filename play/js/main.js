@@ -1,3 +1,4 @@
+import { navigateBack } from "./back.js";
 import { createAudio, MORNING } from "./audio.js";
 import { basis, chasePose, mulMatPoint, orbitPose, perspective, pickByDir, viewFov, viewMatrix } from "./camera.js";
 import { createDpad } from "./dpad.js";
@@ -56,8 +57,11 @@ const audio = createAudio();
 // On iPhone, music from another app stands in for the soundtrack while it plays.
 if (native?.otherAudio) audio.setOtherAudio(true);
 window.addEventListener("perihelion:otheraudio", (event) => audio.setOtherAudio(Boolean(event.detail?.playing)));
-const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let reduced = reducedMotion.matches;
+reducedMotion.addEventListener?.("change", (event) => { reduced = event.matches; });
 const coarse = matchMedia("(pointer: coarse)").matches;
+const anchorPos = typeof CSS !== "undefined" && Boolean(CSS.supports?.("bottom", "anchor(top)"));
 
 let storage = createNativeStorage(window);
 try {
@@ -78,7 +82,7 @@ const ui = {
   volume: $("#volume"), music: $("#music"), shake: $("#shake"), hapticsRow: $("#haptics-row"), haptics: $("#haptics"), hints: $("#hints"),
   quality: $("#quality"), settingsBack: $("#settings-back"),
   unlock: $("#unlock"), restore: $("#restore"), version: $("#version"), inputHelp: $("#input-help"), storeNote: $("#store-note"),
-  route: $("#route-label"), pips: $("#pips"), score: $("#score"), chain: $("#chain"),
+  route: $("#route-label"), pips: $("#pips"), ringsStatus: $("#rings-status"), score: $("#score"), chain: $("#chain"),
   chainX: $("#chain-x"), chainBar: document.querySelector("#chain-bar i"),
   hint: $("#hint"), combo: $("#combo"), pops: $("#pops"), pauseBtn: $("#pause-btn"),
   cardTitle: $("#card-title"), cardLine: $("#card-line"), cardStats: $("#card-stats"), cardScore: $("#card-score"),
@@ -87,7 +91,8 @@ const ui = {
   toast: $("#toast"), live: $("#live"), fail: $("#fail"), tale: $("#tale"), openFly: $("#open-fly"),
 };
 
-const pointer = { x: 0, y: 0, down: false, right: false, seen: false, movedAt: -10, touches: new Set() };
+/** `buttons` is the last mouse or pen button mask seen, so a chorded press or release can be told from a drag. */
+const pointer = { x: 0, y: 0, down: false, right: false, seen: false, movedAt: -10, touches: new Set(), buttons: 0 };
 const keys = new Set();
 const cam = { eye: null, target: null, up: [0, 1, 0], roll: 0, heat: 0, heading: [0, 0, -1], view: null, proj: null };
 const fx = {
@@ -95,13 +100,16 @@ const fx = {
   ringFlash: {}, ringOpen: {}, doorFlash: {}, doorOpen: {}, wake: 0, woke: false, shed: 0,
   holdFraming: 0, reelT: 0, reelVel: null,
 };
-const pad = { aim: null, hold: false, tighten: false, fresh: false, dx: 0, dy: 0, confirm: false, back: false, start: false, was: {} };
+/** `pad.active` names the controller the player last used (index and id), or null once they use the keys or a pointer. */
+const pad = { aim: null, hold: false, tighten: false, fresh: false, dx: 0, dy: 0, confirm: false, back: false, start: false, was: {}, active: null };
 
 let mode = "title";
 let sheet = "";
 let unlockOffer = false;
+let unlockOpener = -1;
 let readySent = false;
 let contextLost = false;
+let pendingStart = null;
 let run = null;
 let heist = null;
 let guide = null;
@@ -111,6 +119,8 @@ let pickedId = null;
 let stickToKeys = false;
 let pausedPhase = "play";
 let resumeHold = false;
+/** The player may not be there: the window lost focus, or their controller dropped out. Cleared by focus or a fresh press. */
+let away = false;
 let camAngle = 0;
 let acc = 0;
 let clock = 0;
@@ -126,6 +136,9 @@ let menuIndex = 0;
 let armedMenu = "";
 let menuShownAt = 0;
 let toastT = 0;
+let lastCardLive = "";
+let lastUrgentHint = "";
+let pendingToastLive = "";
 const queuedToasts = [];
 const pendingPops = [];
 let wasTall;
@@ -153,8 +166,32 @@ function setText(el, text) {
   el.textContent = text;
 }
 
+let announceTimer = 0;
+function announce(text, force = false) {
+  if (!force && painted.get(ui.live) === text) return;
+  clearTimeout(announceTimer);
+  announceTimer = 0;
+  painted.set(ui.live, text);
+  if (force && ui.live.textContent === text) {
+    ui.live.textContent = "";
+    announceTimer = setTimeout(() => {
+      announceTimer = 0;
+      if (painted.get(ui.live) === text) ui.live.textContent = text;
+    }, 30);
+    return;
+  }
+  ui.live.textContent = text;
+}
+
+function syncRangeAria(el) {
+  const pct = Math.round(Number(el.value) * 100);
+  el.setAttribute("aria-valuetext", pct === 0 ? "Muted" : `${pct}%`);
+}
+
 ui.volume.value = String(save.volume);
 ui.music.value = String(save.music);
+syncRangeAria(ui.volume);
+syncRangeAria(ui.music);
 ui.shake.checked = save.shake;
 ui.haptics.checked = save.haptics;
 ui.hints.checked = save.hints;
@@ -286,11 +323,13 @@ ui.marksBack.addEventListener("click", () => openSheet(""));
 ui.settingsBack.addEventListener("click", () => openSheet(""));
 ui.volume.addEventListener("input", () => {
   save.volume = Number(ui.volume.value);
+  syncRangeAria(ui.volume);
   audio.setVolume(save.volume);
   persistSave();
 });
 ui.music.addEventListener("input", () => {
   save.music = Number(ui.music.value);
+  syncRangeAria(ui.music);
   audio.setMusic(save.music);
   persistSave();
 });
@@ -319,12 +358,19 @@ for (const button of document.querySelectorAll("#ui button")) {
 window.addEventListener("pointerdown", (event) => {
   audio.unlock();
   setKeyNav(false);
+  away = false;
+  pad.active = null;
+  if (event.pointerType !== "touch" && typeof event.buttons === "number") pointer.buttons = event.buttons;
+  const target = targetElement(event);
+  if (target?.closest("a, #fail")) return;
+  const taleEl = target?.closest("#tale");
+  if (taleEl && taleEl.scrollHeight > taleEl.clientHeight + 1) return;
   if (mode === "open") {
-    if (event.target.closest("#open-fly")) return;
+    if (target?.closest("#open-fly")) return;
     closeOpen();
     return;
   }
-  if (event.target.closest("button, input, label")) return;
+  if (target?.closest("button, input, label")) return;
   if (event.pointerType === "touch") pointer.touches.add(event.pointerId);
   if (event.button === 2) {
     pointer.right = true;
@@ -336,12 +382,16 @@ window.addEventListener("pointerdown", (event) => {
   movePointer(event);
 });
 window.addEventListener("pointermove", (event) => {
-  if (event.pointerType !== "touch") setKeyNav(false);
+  if (event.pointerType !== "touch") {
+    setKeyNav(false);
+    chord(event);
+  }
   pointer.seen = true;
   movePointer(event);
 });
 window.addEventListener("pointerup", (event) => {
   pointer.touches.delete(event.pointerId);
+  if (event.pointerType !== "touch" && typeof event.buttons === "number") pointer.buttons = event.buttons;
   if (event.button === 2) pointer.right = false;
   else if (pointer.touches.size === 0) pointer.down = false;
 });
@@ -350,6 +400,29 @@ window.addEventListener("pointercancel", (event) => {
   pointer.right = false;
   if (pointer.touches.size === 0) pointer.down = false;
 });
+/**
+ * A mouse or pen reports a second button pressed, or one of two let go, as
+ * pointermove rather than pointerdown or pointerup. Read the change from
+ * `buttons`, so right-button tighten works during a left-button hold and
+ * letting go of the left button lets go of the star. A button that stays
+ * down is not a new press: a drag, or a hold a pause dropped, does not grab.
+ */
+function chord(event) {
+  if (typeof event.buttons !== "number") return;
+  const was = pointer.buttons;
+  pointer.buttons = event.buttons;
+  const pressed = event.buttons & ~was;
+  const released = was & ~event.buttons;
+  if (released & 2) pointer.right = false;
+  if ((released & ~2) && !(event.buttons & ~2)) pointer.down = false;
+  if (!pressed || mode === "open" || targetElement(event)?.closest("a, #fail, button, input, label")) return;
+  if (pressed & 2) pointer.right = true;
+  if (pressed & ~2) {
+    tap = true;
+    pointer.down = true;
+    pointer.seen = true;
+  }
+}
 // Holding a finger down is a game input; cancel native touch hold, selection,
 // magnifier, and pinch gesture handling outside interactive controls and sheets.
 function targetElement(event) {
@@ -357,11 +430,11 @@ function targetElement(event) {
 }
 window.addEventListener("touchstart", (event) => {
   audio.unlock();
-  if (targetElement(event)?.closest("button, input, label, .sheet, .panel")) return;
+  if (targetElement(event)?.closest("a, #fail, button, input, label, .sheet, .panel, #tale")) return;
   event.preventDefault();
 }, { passive: false });
 window.addEventListener("touchmove", (event) => {
-  if (targetElement(event)?.closest("input, .sheet, .panel")) return;
+  if (targetElement(event)?.closest("#fail, input, .sheet, .panel, #tale")) return;
   event.preventDefault();
 }, { passive: false });
 document.addEventListener("gesturestart", (event) => event.preventDefault());
@@ -379,6 +452,11 @@ attachContextRecovery(canvas, {
     next.setQuality(QUALITY[tier]);
     ui.fail.hidden = true;
     if (mode === "pause") armedMenu = "";
+    const pending = pendingStart;
+    pendingStart = null;
+    if (pending && pending.mode === mode && pending.sheet === sheet && pending.run === run) {
+      start(...pending.args);
+    }
   },
   onFailed(next) {
     if (!dpad.active) {
@@ -397,6 +475,7 @@ const CODE_BY_WHICH = {
   32: "Space", 13: "Enter", 27: "Escape", 16: "ShiftLeft",
   90: "KeyZ", 88: "KeyX", 67: "KeyC", 69: "KeyE", 70: "KeyF",
   74: "KeyJ", 75: "KeyK", 82: "KeyR", 77: "KeyM",
+  33: "PageUp", 34: "PageDown", 35: "End", 36: "Home",
 };
 const HOLD_CODES = new Set(["Space", "KeyZ", "KeyX", "KeyC", "KeyE", "KeyF", "KeyJ", "KeyK"]);
 const TIGHTEN_CODES = new Set(["ShiftLeft", "ShiftRight"]);
@@ -412,6 +491,11 @@ function eventCode(event) {
 function heldKey() {
   for (const code of HOLD_CODES) if (keys.has(code)) return true;
   return false;
+}
+
+/** Any hold input is down: the pointer, a hold key, or a controller hold button. */
+function holdDown() {
+  return pointer.down || heldKey() || pad.hold;
 }
 
 function cardMenu() {
@@ -430,7 +514,7 @@ function menuItems() {
     if (sheet === "settings") return usable([ui.volume, ui.music, ui.shake, ui.haptics, ui.hints, ui.quality, ui.unlock, ui.restore, ui.settingsBack]);
     return [ui.fly, ui.openMarks, ui.openSettings, ...ui.routes.querySelectorAll("button")];
   }
-  if (mode === "pause") return [ui.resume, ui.restart, ui.quit];
+  if (mode === "pause") return usable([ui.resume, ui.restart, ui.quit]);
   if (cardMenu()) return usable([ui.full, ui.nextRoute, ui.again, ui.back]);
   return [];
 }
@@ -441,9 +525,13 @@ function armMenu(items, index, quiet) {
   const el = items[menuIndex];
   if (!el) return;
   el.classList.add("is-armed");
-  el.focus({ preventScroll: true });
-  el.scrollIntoView?.({ block: "nearest" });
+  // Update #route-note before moving focus so aria-describedby reads the new route.
   if (el.dataset.route) noteRoute(Number(el.dataset.route));
+  // Focusing while the page is not focused would pull focus back from the host page around the game.
+  // Then only the armed item marks the cursor, so a stale focused one must not stand in for it.
+  if (document.hasFocus()) el.focus({ preventScroll: true });
+  else if (items.includes(document.activeElement)) document.activeElement.blur();
+  el.scrollIntoView?.({ block: "nearest" });
   if (!quiet) audio.cue("move");
 }
 
@@ -453,32 +541,115 @@ function menuAt(items) {
   return focused >= 0 ? focused : Math.min(menuIndex, items.length - 1);
 }
 
+/** Where a menu's cursor starts. Closing a title sheet or unlock offer goes back to the button that opened it. */
+function menuStart(items, kind, was) {
+  if (kind === "title" && was === "unlock" && typeof unlockOpener === "number" && unlockOpener >= 0) {
+    const target = items.findIndex((el) => el.dataset?.route === String(unlockOpener));
+    unlockOpener = -1;
+    if (target >= 0) return target;
+  }
+  const opener = kind === "title" && { marks: ui.openMarks, settings: ui.openSettings }[was];
+  return Math.max(0, items.indexOf(opener));
+}
+
+/**
+ * How far a key scrolls the title or an open title sheet, or 0 if it does not.
+ * Each takes Home, End, PageUp and PageDown. Marks has only Back to move to, so
+ * its arrows scroll it instead: up and down a line, left and right not at all.
+ */
+function sheetStep(box, items, code) {
+  if (!box) return 0;
+  const line = 40;
+  const page = Math.max(line, box.clientHeight - line);
+  const step = { Home: -box.scrollHeight, End: box.scrollHeight, PageUp: -page, PageDown: page }[code];
+  if (step) return step;
+  if (items.length > 1) return 0;
+  if (code === "ArrowUp" || code === "KeyW") return -line;
+  if (code === "ArrowDown" || code === "KeyS") return line;
+  return 0;
+}
+
+/** The title sheet that is open, if any. */
+function openSheetBox() {
+  if (mode !== "title" || unlockOffer) return null;
+  return { marks: ui.marks, settings: ui.settings }[sheet] || null;
+}
+
+/**
+ * What the page keys scroll: the active scrollable panel or dialog (the open
+ * title sheet, the title itself, pause, or an end-of-run/unlock card), any of
+ * which can overflow on short, high-zoom, or large-text screens.
+ */
+function keyScrollBox() {
+  if (unlockOffer || cardMenu()) return ui.card;
+  if (mode === "pause") return ui.pause;
+  if (mode === "title") return openSheetBox() || ui.title;
+  return null;
+}
+
+/** Whether the active menu is a modal dialog whose Tab order wraps inside it. */
+function isModalMenu() {
+  return unlockOffer || mode === "pause" || (mode === "title" && Boolean(sheet)) || cardMenu();
+}
+
 function nudge(el, dir) {
   const stepSize = Number(el.step) || 0.05;
   el.value = String(clamp(Number(el.value) + dir * stepSize * 2, Number(el.min), Number(el.max)));
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+const backActions = {
+  title: showTitle,
+  closeOpen,
+  closeSheet: () => openSheet(""),
+  resume,
+  pause,
+};
+
 function goBack() {
-  if (unlockOffer) showTitle();
-  else if (mode === "title" && sheet) openSheet("");
-  else if (mode === "pause") resume();
-  else if (flying()) pause();
-  else if (cardMenu()) showTitle();
+  return navigateBack({ mode, sheet, unlockOffer, flying: flying(), card: cardMenu() }, backActions);
+}
+
+// Android calls this directly. Synthetic Escape cannot report whether it closed
+// an overlay, and the painted screen can lag behind the game state.
+if (params.get("native") === "android") {
+  window.perihelionAndroidBack = () => {
+    const handled = goBack();
+    if (handled) audio.cue("back");
+    return handled;
+  };
 }
 
 function menuReady() {
   return shellTime - menuShownAt > MENU_GUARD;
 }
 
+/** The Sound level M brings back: the one it muted, or the default if the save loaded muted. */
+let unmuteVolume = save.volume > 0.01 ? save.volume : 0.8;
+
 window.addEventListener("keydown", (event) => {
   audio.unlock();
+  away = false;
+  pad.active = null;
   const code = eventCode(event);
   if (!code) return;
+  if (code === "Enter" && (event.target?.closest?.("a[href]") || (typeof document !== "undefined" && document.activeElement?.closest?.("a[href]")))) return;
   if (mode === "open") {
-    // Any key ends the cold open. It does not also act on the title under it.
-    if (code !== "Tab") event.preventDefault();
-    if (!event.repeat) closeOpen();
+    // Tab and bare modifiers leave the cold open intact so keyboard users can reach Fly.
+    if (code === "Tab" || code.startsWith("Shift") || code.startsWith("Control") || code.startsWith("Alt") || code.startsWith("Meta")) return;
+    if (ui.tale && ui.tale.scrollHeight > ui.tale.clientHeight + 1) {
+      const step = sheetStep(ui.tale, [ui.openFly], code);
+      if (step) {
+        event.preventDefault();
+        ui.tale.scrollTop += step;
+        return;
+      }
+    }
+    // Confirm activates the cold open's Fly button. Other keys only dismiss it.
+    event.preventDefault();
+    if (event.repeat) return;
+    if (CONFIRM_CODES.has(code)) ui.openFly.click();
+    else closeOpen();
     return;
   }
   if (code === "Escape") {
@@ -490,9 +661,16 @@ window.addEventListener("keydown", (event) => {
     return;
   }
   if (code === "KeyM" && !event.repeat) {
-    save.volume = save.volume > 0.01 ? 0 : 0.8;
+    if (save.volume > 0.01) {
+      unmuteVolume = save.volume;
+      save.volume = 0;
+    } else {
+      save.volume = unmuteVolume;
+    }
     ui.volume.value = String(save.volume);
+    syncRangeAria(ui.volume);
     audio.setVolume(save.volume);
+    announce(save.volume > 0.01 ? "Sound on." : "Sound muted.", true);
     persistSave();
     return;
   }
@@ -509,9 +687,28 @@ window.addEventListener("keydown", (event) => {
     }
     if (code === "Tab") {
       setKeyNav(true);
+      if (isModalMenu()) {
+        event.preventDefault();
+        if (items.length === 1) {
+          if (document.hasFocus()) items[0].focus({ preventScroll: true });
+          return;
+        }
+        const focused = items.indexOf(document.activeElement);
+        const next = focused < 0 ? (event.shiftKey ? items.length - 1 : 0) : focused + (event.shiftKey ? -1 : 1);
+        armMenu(items, next, true);
+      }
       return;
     }
     event.preventDefault();
+    const box = keyScrollBox();
+    const step = sheetStep(box, items, code);
+    if (step) {
+      setKeyNav(true);
+      box.scrollTop += step;
+      return;
+    }
+    // A one-item sheet has nowhere to move. Re-arming Back would scroll it back down.
+    if (box && items.length === 1 && (PREV_CODES.has(code) || NEXT_CODES.has(code))) return;
     if (event.repeat) return;
     if (PREV_CODES.has(code)) {
       setKeyNav(true);
@@ -519,8 +716,12 @@ window.addEventListener("keydown", (event) => {
     } else if (NEXT_CODES.has(code)) {
       setKeyNav(true);
       armMenu(items, at + 1);
-    } else if (CONFIRM_CODES.has(code) && menuReady() && !range) el?.click();
-    else if (code === "KeyR" && run) start(run.mode, run.mode === "practice" ? run.route.index : 0);
+    } else if (CONFIRM_CODES.has(code) && menuReady() && !range) {
+      const wasPaused = mode === "pause";
+      el?.click();
+      // Space on Resume is still down, and repeats once the menu is gone. Track it, so it is not a hold until it lifts.
+      if (HOLD_CODES.has(code) && swallowResumePress(wasPaused)) keys.add(code);
+    } else if (code === "KeyR" && run) start(run.mode, run.mode === "practice" ? run.route.index : 0);
     return;
   }
   if (code === "Space" || code.startsWith("Arrow") || code === "KeyA" || code === "KeyD" || code === "KeyW" || code === "KeyS") {
@@ -536,16 +737,39 @@ window.addEventListener("keyup", (event) => {
   if (menuItems().length && event.target instanceof HTMLButtonElement) event.preventDefault();
   keys.delete(eventCode(event));
 });
+document.addEventListener("focusin", (event) => {
+  const items = menuItems();
+  const at = items.indexOf(event.target);
+  if (at < 0) {
+    if (event.target?.closest?.("a, #fail")) {
+      for (const el of document.querySelectorAll(".is-armed")) el.classList.remove("is-armed");
+    }
+    return;
+  }
+  menuIndex = at;
+  for (const el of document.querySelectorAll(".is-armed")) el.classList.remove("is-armed");
+  items[at].classList.add("is-armed");
+});
 window.addEventListener("blur", () => {
+  // Keys and pointers let go outside the window never report it, so drop them.
+  // Dropping a hold mid-flight would let go of the star, so pause the flight first.
+  if (flying()) pause();
+  away = true;
   pointer.down = false;
   pointer.right = false;
   pointer.touches.clear();
   keys.clear();
 });
+window.addEventListener("focus", () => { away = false; });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) return;
+  if (!document.hidden) {
+    // Another device may have saved while this page was away. Read the cloud before writing to it.
+    dpad.resync();
+    return;
+  }
   if (flying()) pause();
   audio.sleep();
+  dpad.flush();
 });
 
 if (params.has("debug")) {
@@ -582,7 +806,7 @@ function frame(now) {
   pollPad();
   padMenus();
   if (mode === "run" && !contextLost) tickRun(real);
-  else if (!contextLost) camAngle += real * (reduced ? 0.05 : 0.18);
+  else if (!contextLost && !reduced) camAngle += real * 0.18;
   if (mode === "open" && !contextLost && tickTale(real)) closeOpen();
   tap = false;
   tickFx(real);
@@ -639,8 +863,9 @@ function tickRun(dt) {
     run.phaseT = 0;
   } else if (run.phase === "intro" && (run.phaseT > run.introTime || (fresh && run.phaseT > 0.45))) {
     run.phase = "play";
-    // The press that skipped the card is not a hold on the sun.
-    if (fresh) swallow = true;
+    // The press that skipped the card is not a hold on the sun. Nor is one still
+    // down from the menu that chose this flight, or from the last route: let go first.
+    if (fresh || holdDown()) swallow = true;
   }
   if (run.phase === "dying" && run.phaseT > 0.9) {
     run.phase = "dead";
@@ -655,12 +880,10 @@ function tickRun(dt) {
   if (resumeHold) {
     // Resumed during a hold: keep the comet poised on its tether until the player takes hold again.
     guide = slingGuide(run);
-    if (pointer.down || heldKey() || pad.hold) {
-      resumeHold = false;
-      swallow = false;
-    } else {
-      return;
-    }
+    const pressed = pointer.down || heldKey() || pad.hold;
+    if (!pressed) swallow = false;
+    if (!pressed || swallow) return;
+    resumeHold = false;
   }
   const input = readInput();
   tickClock(dt);
@@ -711,7 +934,11 @@ function tickLanding(dt, fresh) {
   }
   if (acc > STEP * 2) acc = 0;
   if (!finale()) {
-    if (run.phaseT > FLOURISH + BANNER) advance();
+    if (run.phaseT > FLOURISH + BANNER) {
+      advance();
+      // Focus left during the banner, which blur does not pause. The next route waits on its card for the player.
+      if (away) pause();
+    }
     return;
   }
   if (!tale) {
@@ -746,7 +973,8 @@ function tickTale(dt) {
       el.classList.toggle("on", i <= at);
       el.classList.toggle("past", i < at);
     });
-    setText(ui.live, tale.lines[at]);
+    ui.tale.children[at]?.scrollIntoView?.({ block: "nearest" });
+    announce(tale.lines[at]);
   }
   return tale.t > tale.lines.length * tale.per + tale.hold;
 }
@@ -832,8 +1060,12 @@ function pollPad() {
   let hold = false;
   let tighten = false;
   const now = { start: false, confirm: false, back: false, x: 0, y: 0 };
-  for (const p of pads) {
-    if (!p) continue;
+  const live = new Set();
+  let used = null;
+  for (const [slot, p] of [...pads].entries()) {
+    if (!p || p.connected === false) continue;
+    const name = `${p.index ?? slot}:${p.id ?? ""}`;
+    live.add(name);
     if (p.vibrationActuator && ui.hapticsRow.hidden) ui.hapticsRow.hidden = false;
     const pressed = (i) => Boolean(p.buttons[i]?.pressed);
     if (pressed(9)) now.start = true;
@@ -855,7 +1087,16 @@ function pollPad() {
     if (pressed(4) || pressed(5) || (p.buttons[6]?.value > 0.78 && (pressed(0) || pressed(7)))) tighten = true;
     if (pressed(0)) now.confirm = true;
     if (pressed(1)) now.back = true;
+    if (Math.hypot(x, y) > 0.35 || [0, 1, 4, 5, 6, 7, 9].some(pressed)) used = name;
   }
+  // The controller in use dropped out (battery, Bluetooth, cable). Mid-flight that would let go of the star, so pause.
+  // Off a flight, the next heist route waits for the player instead. Another pad going idle or away interrupts nothing.
+  if (pad.active && !live.has(pad.active)) {
+    pause();
+    away = true;
+    pad.active = null;
+  }
+  if (used !== null) pad.active = used;
   pad.aim = aim;
   pad.fresh = hold && !pad.hold;
   pad.hold = hold;
@@ -866,7 +1107,9 @@ function pollPad() {
   pad.dx = now.x !== (pad.was.x || 0) ? now.x : 0;
   pad.dy = now.y !== (pad.was.y || 0) ? now.y : 0;
   pad.was = now;
-  if (hold || aim) audio.unlock();
+  if (pad.fresh || pad.start || pad.confirm || pad.back) away = false;
+  // Any controller press wakes the sound a hidden page put to sleep. Start alone resumes a flight.
+  if (hold || aim || now.start) audio.unlock();
 }
 
 /** A pad drives every menu the keyboard does. */
@@ -883,7 +1126,11 @@ function padMenus() {
   if (!items.length) return;
   const at = menuAt(items);
   const el = items[at];
-  if (pad.dy) {
+  const box = openSheetBox();
+  if (box && items.length === 1 && (pad.dy || pad.dx)) {
+    setKeyNav(true);
+    if (pad.dy) box.scrollTop += sheetStep(box, items, pad.dy < 0 ? "ArrowUp" : "ArrowDown");
+  } else if (pad.dy) {
     setKeyNav(true);
     armMenu(items, at + pad.dy);
   } else if (pad.dx && el?.type === "range") {
@@ -892,10 +1139,15 @@ function padMenus() {
   } else if (pad.dx) {
     setKeyNav(true);
     armMenu(items, at + pad.dx);
-  } else if (pad.confirm && menuReady() && el?.type !== "range") el?.click();
-  else if (pad.back) {
+  } else if (pad.confirm && menuReady() && el?.type !== "range") {
+    const wasPaused = mode === "pause";
+    el?.click();
+    swallowResumePress(wasPaused);
+  } else if (pad.back) {
+    const wasPaused = mode === "pause";
     audio.cue("back");
     goBack();
+    swallowResumePress(wasPaused);
   }
 }
 
@@ -1027,21 +1279,28 @@ function eat(events) {
       tell(STORY.end, END_LINE, END_HOLD);
       audio.route(run.route.index, MORNING);
       save.story |= TOLD.end;
+      grant(MARK.kindle, false);
       persistSave();
-      grant(MARK.kindle);
     } else if (e.type === "death") {
       fx.shake = 1.3;
       fx.flash = Math.max(fx.flash, reduced ? 0.08 : 0.3);
       burst(e.pos, e.death === "hole" ? [1, 0.3, 0.1] : [1, 0.7, 0.35], 90, 15);
       haptic("error");
+      // The run is over at impact, scorch, or drift. Keep its score and mark
+      // now, so leaving during the dying beat loses nothing.
+      finishDeath();
     } else if (e.type === "clear") {
       fx.flash = Math.max(fx.flash, reduced ? 0.05 : 0.14);
       burst(e.pos, [0.9, 0.75, 0.4], 40, 10);
-      grant(MARK.clear);
+      grant(MARK.clear, false);
       save.cleared |= 1 << run.route.index;
       run.record = recordRoute(save, run.route.id, run.score - run.startScore, run.time);
       tally();
-      persistSave();
+      // The score and time are final at the last ring. Keep the flight's result
+      // now, so leaving during the landing or the ending loses nothing.
+      if (heistGoesOn()) persistSave();
+      else settle();
+      if (!params.has("debug")) postNative(window, { type: "review", event: "clear" });
     }
   }
 }
@@ -1061,8 +1320,28 @@ function tally() {
   heist.chain = Math.max(heist.chain, run.stats.chain);
 }
 
+function heistGoesOn() {
+  return run.mode === "heist" && heistContinues(edition.edition, run.route.index, ROUTES.length, edition.freeLast);
+}
+
+/** Save what a delivered flight earned, once: at its last ring, or when the card comes up. */
+function settle() {
+  if (run.settled) return;
+  run.settled = true;
+  // "The whole heist" means from the first route, not from a debug link part way in.
+  const fullHeist = run.mode === "heist" && heist && heist.from === 0 && run.route.index === ROUTES.length - 1;
+  if (fullHeist) {
+    grant(MARK.heist, false);
+    if (!save.bestTime || heist.time < save.bestTime) {
+      run.newFastest = Boolean(save.bestTime);
+      save.bestTime = heist.time;
+    }
+  }
+  rememberBest(fullHeist);
+}
+
 function advance() {
-  if (run.mode === "heist" && heistContinues(edition.edition, run.route.index, ROUTES.length, edition.freeLast)) {
+  if (heistGoesOn()) {
     const next = makeState(ROUTES[run.route.index + 1], "heist");
     next.score = run.score;
     next.combo = run.combo;
@@ -1075,21 +1354,14 @@ function advance() {
   const demoEnded = edition.edition === "demo" && run.mode === "heist";
   if ((freeEnded || demoEnded) && run.route.index < ROUTES.length - 1) {
     run.phase = edition.edition;
-    rememberBest();
+    settle();
+    if (freeEnded && !params.has("debug")) postNative(window, { type: "review", event: "victory" });
     return;
   }
-  // "The whole heist" means from the first route, not from a debug link part way in.
-  const fullHeist = run.mode === "heist" && heist && heist.from === 0 && run.route.index === ROUTES.length - 1;
-  if (fullHeist) {
-    grant(MARK.heist);
-    if (!save.bestTime || heist.time < save.bestTime) {
-      run.newFastest = Boolean(save.bestTime);
-      save.bestTime = heist.time;
-    }
-  }
   run.phase = "victory";
-  rememberBest(fullHeist);
+  settle();
   flushToasts();
+  if (!params.has("debug")) postNative(window, { type: "review", event: "victory" });
 }
 
 async function openFull() {
@@ -1105,15 +1377,19 @@ async function openFull() {
   if (outcome === "fallback") ui.fallback.hidden = false;
 }
 
+/** Save what a failed flight earned, once: at death, or when the death card comes up. */
 function finishDeath() {
-  if (run.death === "cold") grant(MARK.cold);
-  if (run.death === "hole") grant(MARK.hole);
+  if (run.settled) return;
+  run.settled = true;
+  if (run.death === "cold") grant(MARK.cold, false);
+  if (run.death === "hole") grant(MARK.hole, false);
   tally();
   rememberBest();
 }
 
 /** Put a fresh route state on screen. Used by a new flight and by the next leg of a heist. */
 function enter(state) {
+  if (ui.card) ui.card.scrollTop = 0;
   state.startScore = state.score;
   run = state;
   guide = null;
@@ -1158,9 +1434,17 @@ function enter(state) {
 }
 
 function start(nextMode, index, silent = false) {
-  unlockOffer = false;
-  // Sound starts on a player action. A debug link is not one.
+  // Unlock sound on the player gesture, even if the flight must wait.
   if (!silent) audio.unlock();
+  if (contextLost) {
+    pendingStart = { mode, sheet, run, args: [nextMode, index, true] };
+    return;
+  }
+  if (!renderer.ok) {
+    ui.fail.hidden = false;
+    return;
+  }
+  unlockOffer = false;
   heist = nextMode === "heist" ? { from: index, time: 0, grazes: 0, sears: 0, chain: 0 } : null;
   mode = "run";
   sheet = "";
@@ -1191,7 +1475,20 @@ function resume() {
   }
 }
 
+/**
+ * Call after a menu press. A hold button (A, B, Space) that chose Resume is
+ * not the player taking hold: it must let go first, or it grabs a star, or
+ * ends the resume tether the moment it lifts. Start and Escape are not holds.
+ */
+function swallowResumePress(wasPaused) {
+  // Back on a route card, the press is kept too: it must lift before the flight starts.
+  if (!wasPaused || !flying()) return false;
+  swallow = true;
+  return true;
+}
+
 function showTitle() {
+  pendingStart = null;
   unlockOffer = false;
   mode = "title";
   sheet = "";
@@ -1234,11 +1531,13 @@ let storeNoteTimer = 0;
 function showStoreNote(line) {
   setText(ui.storeNote, line);
   ui.storeNote.hidden = false;
+  announce(line, true);
   clearTimeout(storeNoteTimer);
   storeNoteTimer = setTimeout(() => { ui.storeNote.hidden = true; }, 4000);
 }
 
-function offerUnlock() {
+function offerUnlock(routeIndex = -1) {
+  unlockOpener = routeIndex;
   unlockOffer = true;
   sheet = "";
   armedMenu = "";
@@ -1258,6 +1557,7 @@ function paintUnlock() {
 }
 
 function openSheet(next) {
+  pendingStart = null;
   sheet = next;
   if (next === "marks") buildMarks();
 }
@@ -1339,7 +1639,7 @@ function framedPose(pose) {
 }
 
 function wantedPose(dt) {
-  if (!run) return titlePose(titleScene(shellTime));
+  if (!run) return titlePose(titleScene(reduced ? 0 : shellTime));
   const lit = run.bodies.find((b) => b.woke);
   if (lit) {
     // The sun has taken. Pull back and go round it, so the whole machine is in the picture.
@@ -1349,7 +1649,7 @@ function wantedPose(dt) {
     return framedPose(orbitPose(lit.pos, camAngle, (tallFrame() ? 58 : 48) + 30 * ease));
   }
   if (run.phase === "dead" || run.phase === "victory" || run.phase === "demo" || run.phase === "free") {
-    camAngle += dt * (reduced ? 0.2 : 0.6);
+    if (!reduced) camAngle += dt * 0.6;
     return framedPose(orbitPose(run.comet.pos, camAngle, tallFrame() ? 34 : 26));
   }
   let chaseVel = run.comet.vel;
@@ -1472,12 +1772,12 @@ function sceneNow() {
       flash: fx.flash,
       fade: fx.fade,
       grey: fx.grey,
-      danger: dangerNow() * (0.75 + 0.25 * Math.sin(shellTime * 9)),
+      danger: dangerNow() * (reduced ? 0.85 : 0.75 + 0.25 * Math.sin(shellTime * 9)),
       exposure: mode === "pause" ? 0.5 : 1,
     },
   };
   if (!run) {
-    const picture = titleScene(shellTime);
+    const picture = titleScene(reduced ? 0 : shellTime);
     const stand = {
       route: ROUTES[0],
       bodies: picture.bodies,
@@ -1655,29 +1955,38 @@ function popAt(x, y, text, kind) {
 }
 
 function showToast(mark) {
+  const line = mark.earned || mark.line;
+  const note = `Mark earned: ${mark.name}. ${line}`;
   ui.toast.replaceChildren(
     Object.assign(document.createElement("b"), { textContent: mark.name }),
-    mark.earned || mark.line,
+    line,
   );
   ui.toast.classList.add("show");
+  pendingToastLive = note;
+  announce(note, true);
   toastT = 3.2;
   audio.cue("mark");
   haptic("success");
 }
 
 function flushToasts() {
-  if (!queuedToasts.length) return;
+  if (toastT > 0 || !queuedToasts.length) return;
   const mark = queuedToasts.shift();
   showToast(mark);
 }
 
-function grant(bit) {
-  if (!store.grant(bit)) return;
+function grant(bit, saveNow = true) {
+  if (saveNow) {
+    if (!store.grant(bit)) return;
+    dpad.saveCloud(JSON.stringify(save));
+  } else {
+    if (save.trophies & bit) return;
+    save.trophies |= bit;
+  }
   dpad.syncMarks(save.trophies);
-  dpad.saveCloud(JSON.stringify(save));
   const mark = MARKS.find((m) => m.bit === bit);
   if (!mark) return;
-  if (run && finale() && (run.phase === "banner" || tale)) {
+  if (run && (run.phase === "dying" || (finale() && (run.phase === "banner" || tale)))) {
     queuedToasts.push(mark);
     return;
   }
@@ -1698,6 +2007,18 @@ function paint(dt) {
   ui.marks.hidden = !marksOn;
   ui.settings.hidden = !settingsOn;
   ui.card.hidden = !cardOn;
+  const cardDialog = unlockOffer || cardMenu();
+  if (cardDialog) {
+    if (ui.card.getAttribute("role") !== "dialog") {
+      ui.card.setAttribute("role", "dialog");
+      ui.card.setAttribute("aria-modal", "true");
+      ui.card.setAttribute("aria-describedby", "card-line card-stats card-score");
+    }
+  } else if (ui.card.hasAttribute("role")) {
+    ui.card.removeAttribute("role");
+    ui.card.removeAttribute("aria-modal");
+    ui.card.removeAttribute("aria-describedby");
+  }
   ui.pause.hidden = !pauseOn;
   ui.resume.disabled = contextLost || !renderer.ok;
   ui.hud.hidden = !hudOn;
@@ -1705,17 +2026,33 @@ function paint(dt) {
   ui.openFly.hidden = mode !== "open";
   ui.scrim.hidden = hudOn || landing || mode === "open";
   if (hudOn) paintHud(dt);
+  else {
+    lastUrgentHint = "";
+    if (!anchorPos) ui.toast.style.removeProperty("--hint-clear");
+  }
+  if (toastT <= 0 && queuedToasts.length && (!run || (run.phase !== "banner" && run.phase !== "dying"))) flushToasts();
   if (unlockOffer) {
     paintUnlock();
     setText(ui.cardStats, "");
     setText(ui.cardScore, "");
+    announceCard(`${ui.cardTitle.textContent}. ${ui.cardLine.textContent}`, true);
   } else if (cardOn) paintCard();
-  if (toastT <= 0 && queuedToasts.length && (!run || run.phase !== "banner")) flushToasts();
+  else lastCardLive = "";
+  pendingToastLive = "";
   const menuKind = unlockOffer ? "unlock" : titleOn ? "title" : marksOn ? "marks" : settingsOn ? "settings" : pauseOn ? "pause" : cardMenu() ? run.phase : "";
   if (menuKind !== armedMenu) {
+    const was = armedMenu;
     armedMenu = menuKind;
     menuShownAt = shellTime;
-    if (menuKind) armMenu(menuItems(), 0, true);
+    if (menuKind) {
+      // The title comes back at its heading, not where it was left scrolled. Arming then scrolls only if returning to a lower opener.
+      if (menuKind === "title") ui.title.scrollTop = 0;
+      const items = menuItems();
+      armMenu(items, menuStart(items, menuKind, was), true);
+      // Sheets and modal dialogs open at their heading, even when taller than the screen and arming focused an action below it.
+      const box = openSheetBox() || (cardDialog ? ui.card : pauseOn ? ui.pause : null);
+      if (box) box.scrollTop = 0;
+    }
     else for (const el of document.querySelectorAll(".is-armed")) el.classList.remove("is-armed");
   }
 }
@@ -1732,10 +2069,25 @@ function paintHud(dt) {
       ? ""
       : run.hint || (run.phase === "play" && run.time < 4.2 ? run.route.blurb : "");
   setText(ui.hint, hintText);
+  if (!anchorPos) {
+    if (hintText) {
+      const hr = ui.hint.getBoundingClientRect();
+      if (hr.height > 0) ui.toast.style.setProperty("--hint-clear", `${Math.ceil(window.innerHeight - hr.top + 8)}px`);
+    } else {
+      ui.toast.style.removeProperty("--hint-clear");
+    }
+  }
+  const urgentHint = resumeHold || hintText.startsWith("Leave, or ") ? hintText : "";
+  if (urgentHint !== lastUrgentHint) {
+    lastUrgentHint = urgentHint;
+    if (urgentHint) announce(urgentHint, true);
+  }
   const got = run.rings.map((r) => (r.taken ? "1" : "0")).join("");
   if (painted.get(ui.pips) !== got) {
     painted.set(ui.pips, got);
     run.rings.forEach((r, i) => ui.pips.children[i]?.classList.toggle("got", r.taken));
+    const taken = run.rings.filter((r) => r.taken).length;
+    setText(ui.ringsStatus, `${taken} of ${run.rings.length} ${run.rings.length === 1 ? "ring" : "rings"}`);
   }
   const chained = run.combo >= 2;
   ui.chain.classList.toggle("show", chained);
@@ -1754,7 +2106,9 @@ function paintHud(dt) {
     }
   }
   if (comboShowT > 0) comboShowT = Math.max(0, comboShowT - dt);
-  ui.combo.classList.toggle("show", Boolean(word) && comboShowT > 0);
+  const showCombo = Boolean(word) && comboShowT > 0;
+  ui.combo.classList.toggle("show", showCombo);
+  ui.combo.setAttribute("aria-hidden", String(!showCombo));
 }
 
 function seconds(t) {
@@ -1779,6 +2133,19 @@ function recordLine(route) {
   return rec ? `Best ${format(rec.score)} in ${seconds(rec.time)}` : "";
 }
 
+function announceCard(text, modal = false) {
+  if (text === lastCardLive) return;
+  lastCardLive = text;
+  if (modal && document.hasFocus()) {
+    if (pendingToastLive) announce(pendingToastLive, true);
+    pendingToastLive = "";
+    return;
+  }
+  const note = pendingToastLive ? `${text} ${pendingToastLive}` : text;
+  pendingToastLive = "";
+  announce(note);
+}
+
 function paintCard() {
   ui.full.hidden = true;
   ui.nextRoute.hidden = true;
@@ -1788,7 +2155,7 @@ function paintCard() {
     setText(ui.cardLine, act.line);
     setText(ui.cardStats, "");
     setText(ui.cardScore, run.score ? format(run.score) : "");
-    setText(ui.live, `${act.name}. ${act.line}`);
+    announceCard(`${act.name}. ${act.line}`);
     ui.again.hidden = true;
     ui.back.hidden = true;
     ui.fallback.hidden = true;
@@ -1799,6 +2166,7 @@ function paintCard() {
     setText(ui.cardLine, run.route.line);
     setText(ui.cardStats, "");
     setText(ui.cardScore, run.score ? format(run.score) : recordLine(run.route));
+    announceCard(`${run.route.name}. ${run.route.line}`);
     ui.again.hidden = true;
     ui.back.hidden = true;
     ui.fallback.hidden = true;
@@ -1810,6 +2178,7 @@ function paintCard() {
     const fresh = run.record && !run.record.first && (run.record.score || run.record.time) ? "A new best." : "";
     setText(ui.cardStats, fresh);
     setText(ui.cardScore, format(run.score));
+    announceCard(`Delivered. ${run.route.name}. ${format(run.score)}.`);
     ui.again.hidden = true;
     ui.back.hidden = true;
     ui.fallback.hidden = true;
@@ -1853,7 +2222,7 @@ function paintCard() {
     : "";
   const bestNote = run.newBest ? "A new best." : run.newFastest ? "A new fastest." : routeRecord;
   setText(ui.cardScore, bestNote ? `${format(run.score)}. ${bestNote}` : format(run.score));
-  setText(ui.live, `${ui.cardLine.textContent} ${format(run.score)}.`);
+  announceCard(`${ui.cardLine.textContent} ${format(run.score)}.`, true);
 }
 
 function capital(text) {
@@ -1896,7 +2265,12 @@ function buildRoutes() {
       const lockedByEdition = index > availableLast();
       const open = !lockedByEdition && (native && edition.unlocked || index === 0 || Boolean(save.cleared & (1 << (index - 1))));
       if (!open && !(native && lockedByEdition)) {
-        row.append(Object.assign(document.createElement("span"), { textContent: route.name }));
+        const span = document.createElement("span");
+        span.append(
+          route.name,
+          Object.assign(document.createElement("span"), { className: "sr-only", textContent: ", locked" }),
+        );
+        row.append(span);
         continue;
       }
       anyOpen = true;
@@ -1904,14 +2278,18 @@ function buildRoutes() {
       button.type = "button";
       button.textContent = route.name;
       button.dataset.route = String(index);
+      const cleared = Boolean(save.cleared & (1 << index));
+      if (cleared) button.dataset.cleared = "true";
       if (lockedByEdition) {
         button.classList.add("locked");
         button.setAttribute("aria-label", `${route.name}. Unlock the heist`);
+      } else if (cleared) {
+        button.setAttribute("aria-label", `${route.name}, cleared`);
       }
-      button.setAttribute("aria-current", save.cleared & (1 << index) ? "true" : "false");
+      button.setAttribute("aria-describedby", "route-note");
       button.addEventListener("click", () => {
         audio.cue("confirm");
-        if (lockedByEdition) offerUnlock();
+        if (lockedByEdition) offerUnlock(index);
         else start("practice", index);
       });
       button.addEventListener("pointerenter", () => noteRoute(index));
@@ -1927,7 +2305,15 @@ function buildMarks() {
     const li = document.createElement("li");
     const got = Boolean(save.trophies & mark.bit);
     if (got) li.className = "got";
-    li.append(Object.assign(document.createElement("b"), { textContent: mark.name }), got && mark.earned ? mark.earned : mark.line);
+    const status = Object.assign(document.createElement("span"), {
+      className: "sr-only",
+      textContent: got ? " (earned). " : " (not yet earned). ",
+    });
+    li.append(
+      Object.assign(document.createElement("b"), { textContent: mark.name }),
+      status,
+      got && mark.earned ? mark.earned : mark.line,
+    );
     return li;
   }));
 }
@@ -1937,9 +2323,8 @@ function rememberBest(fullHeist = false) {
   if (run.score > save.best) save.best = run.score;
   persistSave();
   if (run.mode === "heist" && heist) {
-    const routes = run.phase === "victory" || run.phase === "demo" || run.phase === "free"
-      ? run.route.index - heist.from + 1
-      : run.route.index - heist.from;
+    // A delivered flight counts its last route. A death does not.
+    const routes = run.route.index - heist.from + (run.death || run.phase === "dead" ? 0 : 1);
     void dpad.submitHeist({ score: run.score, time: heist.time, complete: fullHeist, routes });
   }
 }

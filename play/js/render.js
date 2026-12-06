@@ -385,6 +385,13 @@ export function createRenderer(canvas, { loadModels: fetchModels = loadModels } 
   let quality = QUALITY[0];
   let hdr = floatOk;
   let samples = 0;
+  // The largest picture this GPU can draw. A canvas past it builds no scene
+  // target, and the sky stays black while the game runs on.
+  const limit = (v) => (Number(v) > 0 ? Number(v) : Infinity);
+  const viewMax = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+  const sideMax = Math.min(limit(gl.getParameter(gl.MAX_TEXTURE_SIZE)), limit(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)));
+  const maxW = Math.min(sideMax, limit(viewMax?.[0]));
+  const maxH = Math.min(sideMax, limit(viewMax?.[1]));
   let target = null;
   let mips = [];
   let optics = null;
@@ -624,8 +631,14 @@ export function createRenderer(canvas, { loadModels: fetchModels = loadModels } 
 
   function draw(scene, cssW, cssH, dpr) {
     if (!isAlive()) return;
-    const w = Math.max(2, Math.floor(cssW * dpr * quality.scale));
-    const h = Math.max(2, Math.floor(cssH * dpr * quality.scale));
+    let w = Math.max(2, Math.floor(cssW * dpr * quality.scale));
+    let h = Math.max(2, Math.floor(cssH * dpr * quality.scale));
+    // Past the GPU's limits, draw fewer pixels at the same shape. The page scales them up.
+    const fit = Math.min(1, maxW / w, maxH / h);
+    if (fit < 1) {
+      w = Math.max(2, Math.floor(w * fit));
+      h = Math.max(2, Math.floor(h * fit));
+    }
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;

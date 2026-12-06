@@ -4,45 +4,164 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#140e0a">
-  <title>Perihelion</title>
-  <meta name="description" content="Hold a star, bend around it, and leave through the ring.">
+  <meta name="color-scheme" content="dark">
+  <title>Play Perihelion: Comet Heist Demo</title>
+  <meta name="description" content="Sling a comet around stars and release through glowing rings. Play the first two routes of Perihelion in your browser.">
+  <link rel="canonical" href="https://aryarashid.github.io/perihelion-site/play/">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <meta name="apple-itunes-app" content="app-id=6838392790">
+  <meta name="apple-mobile-web-app-title" content="Perihelion">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Perihelion">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="Play Perihelion: Comet Heist Demo">
+  <meta property="og:description" content="Sling a comet around stars and release through glowing rings. Play the first two routes of Perihelion in your browser.">
+  <meta property="og:url" content="https://aryarashid.github.io/perihelion-site/play/">
+  <meta property="og:image" content="https://aryarashid.github.io/perihelion-site/og.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A comet slingshots past a blazing star toward a glowing ring.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Play Perihelion: Comet Heist Demo">
+  <meta name="twitter:description" content="Sling a comet around stars and release through glowing rings. Play the first two routes of Perihelion in your browser.">
+  <meta name="twitter:image" content="https://aryarashid.github.io/perihelion-site/og.jpg">
+  <meta name="twitter:image:alt" content="A comet slingshots past a blazing star toward a glowing ring.">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": ["VideoGame", "WebApplication"],
+  "@id": "https://aryarashid.github.io/perihelion-site/play/#demo",
+  "name": "Perihelion: Comet Heist Demo",
+  "description": "Sling a comet around stars and release through glowing rings. Play the first two routes of Perihelion in your browser.",
+  "url": "https://aryarashid.github.io/perihelion-site/play/",
+  "image": "https://aryarashid.github.io/perihelion-site/og.jpg",
+  "screenshot": "https://aryarashid.github.io/perihelion-site/hero.jpg",
+  "isPartOf": {
+    "@type": "VideoGame",
+    "@id": "https://aryarashid.github.io/perihelion-site/#game",
+    "name": "Perihelion: Comet Heist"
+  },
+  "softwareHelp": {
+    "@type": "WebPage",
+    "@id": "https://aryarashid.github.io/perihelion-site/support.html",
+    "name": "Support, Perihelion",
+    "url": "https://aryarashid.github.io/perihelion-site/support.html"
+  },
+  "isAccessibleForFree": true,
+  "applicationCategory": "Game",
+  "genre": "Arcade",
+  "inLanguage": "en",
+  "operatingSystem": "Web",
+  "browserRequirements": "Requires JavaScript and WebGL2",
+  "playMode": "https://schema.org/SinglePlayer",
+  "numberOfPlayers": {
+    "@type": "QuantitativeValue",
+    "minValue": 1,
+    "maxValue": 1
+  },
+  "gamePlatform": "Web browser (two-route demo)",
+  "author": {
+    "@type": "Person",
+    "name": "Arya Rashid"
+  },
+  "publisher": {
+    "@type": "Person",
+    "name": "Arya Rashid"
+  }
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "@id": "https://aryarashid.github.io/perihelion-site/play/",
+  "name": "Play Perihelion: Comet Heist Demo",
+  "description": "Sling a comet around stars and release through glowing rings. Play the first two routes of Perihelion in your browser.",
+  "url": "https://aryarashid.github.io/perihelion-site/play/",
+  "inLanguage": "en",
+  "isPartOf": {
+    "@type": "WebSite",
+    "@id": "https://aryarashid.github.io/perihelion-site/#website",
+    "name": "Perihelion",
+    "url": "https://aryarashid.github.io/perihelion-site/"
+  },
+  "publisher": {
+    "@type": "Person",
+    "name": "Arya Rashid"
+  },
+  "mainEntity": {
+    "@type": ["VideoGame", "WebApplication"],
+    "@id": "https://aryarashid.github.io/perihelion-site/play/#demo",
+    "name": "Perihelion: Comet Heist Demo"
+  },
+  "breadcrumb": {
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Perihelion",
+        "item": "https://aryarashid.github.io/perihelion-site/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Play demo",
+        "item": "https://aryarashid.github.io/perihelion-site/play/"
+      }
+    ]
+  }
+}
+  </script>
   <link rel="stylesheet" href="css/game.css">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <noscript><style>#sky, #ui { display: none; } html, body { height: auto; min-height: 100%; overflow: auto; touch-action: auto; } body { padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); } noscript, noscript * { -webkit-user-select: text; user-select: text; } noscript main { max-width: 40rem; margin: 0 auto; } noscript h1 { font-size: min(clamp(2.2rem, 6vw, 3.4rem), 15vw); line-height: 1; overflow-wrap: break-word; } noscript p { margin: 0.9rem 0 0; max-width: 54ch; font-size: 1.08rem; line-height: 1.6; overflow-wrap: break-word; } noscript a { color: var(--bone); text-decoration: none; border-bottom: 1.5px solid var(--verd); padding-bottom: 1px; overflow-wrap: anywhere; } @media (forced-colors: active) { noscript a { color: LinkText; border-bottom-color: LinkText; } }</style></noscript>
 </head>
 <body>
-  <canvas id="sky"></canvas>
-  <div id="ui">
-    <div id="scrim"></div>
-    <section id="title" class="panel">
+  <noscript>
+    <main>
       <h1>Perihelion</h1>
+      <p>Sling a comet around stars and release through glowing rings. Enable JavaScript in a WebGL2-capable browser to play.</p>
+      <p><a href="../">Visit the Perihelion site</a> or read <a href="../support.html">Support</a> for controls and requirements.</p>
+    </main>
+  </noscript>
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <main id="ui">
+    <div id="scrim" aria-hidden="true"></div>
+    <p id="fail" role="alert" hidden>This browser can't draw the sky. It needs WebGL2. <a href="../support.html#requirements">See requirements</a> or <a href="../">visit the site</a>.</p>
+    <section id="title" class="panel" aria-labelledby="title-heading">
+      <h1 id="title-heading">Perihelion</h1>
       <p id="lede" class="lede">Hold a star to bend around it. Release when the spear crosses the ring.</p>
       <div class="actions">
         <button id="fly" type="button">Fly the heist</button>
         <button id="open-marks" class="quiet" type="button">Marks</button>
         <button id="open-settings" class="quiet" type="button">Settings</button>
       </div>
-      <div id="routes" class="routes"></div>
+      <div id="routes" class="routes" role="region" aria-label="Practice routes" hidden></div>
       <p id="route-note" class="note"></p>
       <p id="best" class="best"></p>
     </section>
-    <section id="marks" class="panel sheet" hidden>
-      <h2>Marks</h2>
+    <section id="marks" class="panel sheet" role="dialog" aria-modal="true" aria-labelledby="marks-heading" hidden>
+      <h2 id="marks-heading">Marks</h2>
       <ul id="mark-list" class="marks"></ul>
       <div class="actions">
         <button id="marks-back" class="quiet" type="button">Back to the sky</button>
       </div>
     </section>
-    <section id="settings" class="panel sheet" hidden>
-      <h2>Settings</h2>
+    <section id="settings" class="panel sheet" role="dialog" aria-modal="true" aria-labelledby="settings-heading" hidden>
+      <h2 id="settings-heading">Settings</h2>
       <div class="settings">
-        <label>Sound <input id="volume" type="range" min="0" max="1" step="0.05" value="0.8"></label>
-        <label>Music <input id="music" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+        <label>Sound <input id="volume" type="range" min="0" max="1" step="0.05" value="0.8" aria-valuetext="80%"></label>
+        <label>Music <input id="music" type="range" min="0" max="1" step="0.05" value="0.7" aria-valuetext="70%"></label>
         <label><input id="shake" type="checkbox" checked> Camera shake</label>
         <label id="haptics-row" hidden><input id="haptics" type="checkbox" checked> Haptics</label>
         <label><input id="hints" type="checkbox" checked> Hints</label>
         <button id="quality" class="quiet" type="button">Picture: auto</button>
       </div>
-      <p id="input-help" class="note">Space, a click, a finger, or a face button holds. Shift or a second finger tightens. Arrows or a stick pick the body. Esc pauses. M mutes.</p>
+      <p id="input-help" class="note">Space, a click, a finger, A, or a trigger holds. Shift, a bumper, or a second finger tightens. Arrows or a stick pick the body. Esc pauses. M mutes.</p>
       <div class="actions">
         <button id="unlock" type="button" hidden>Unlock the heist</button>
         <button id="restore" class="quiet" type="button" hidden>Restore purchase</button>
@@ -50,17 +169,25 @@
       </div>
       <p id="version" class="version" hidden></p>
     </section>
-    <section id="hud" hidden>
-      <p id="route-label"></p>
-      <p id="pips" aria-hidden="true"></p>
-      <p id="score">0</p>
-      <p id="chain" aria-hidden="true"><span id="chain-x"></span><span id="chain-bar"><i></i></span></p>
+    <section id="hud" aria-label="Flight status" hidden>
+      <div class="hud-top">
+        <div class="hud-left">
+          <p id="route-label"></p>
+          <p id="pips" aria-hidden="true"></p>
+          <p id="rings-status" class="sr-only"></p>
+        </div>
+        <div class="hud-right">
+          <span class="sr-only">Score</span>
+          <p id="score">0</p>
+          <p id="chain" aria-hidden="true"><span id="chain-x"></span><span id="chain-bar"><i></i></span></p>
+          <p id="combo" aria-hidden="true"></p>
+        </div>
+      </div>
       <p id="hint"></p>
-      <p id="combo"></p>
       <div id="pops" aria-hidden="true"></div>
       <button id="pause-btn" class="quiet" type="button">Pause</button>
     </section>
-    <section id="card" class="panel" hidden>
+    <section id="card" class="panel" aria-labelledby="card-title" hidden>
       <h1 id="card-title"></h1>
       <p id="card-line" class="death-line"></p>
       <p id="card-stats" class="note"></p>
@@ -73,22 +200,21 @@
         <p id="fallback" class="best" hidden>Find Perihelion on dpad.games.</p>
       </div>
     </section>
-    <section id="pause" class="panel" hidden>
-      <h1>Paused</h1>
+    <section id="pause" class="panel" role="dialog" aria-modal="true" aria-labelledby="pause-heading" hidden>
+      <h1 id="pause-heading">Paused</h1>
       <div class="actions">
         <button id="resume" type="button">Resume</button>
         <button id="restart" class="quiet" type="button">Fly again</button>
         <button id="quit" class="quiet" type="button">Back to the sky</button>
       </div>
     </section>
-    <div id="tale" hidden></div>
+    <div id="tale" role="region" aria-label="Story" tabindex="-1" hidden></div>
     <button id="open-fly" class="quiet" type="button" hidden>Fly the heist</button>
     <p id="toast" aria-hidden="true"></p>
-    <p id="store-note" class="note" role="status" hidden></p>
-    <p id="live" aria-live="polite"></p>
-    <p id="fail" hidden>This browser can't draw the sky. It needs WebGL2.</p>
-  </div>
-  <script>window.Z2H = { openFullGame() { location.href = "https://apps.apple.com/app/id6838392790"; } };</script>
+    <p id="store-note" class="note" hidden></p>
+    <p id="live" aria-live="polite" aria-atomic="true"></p>
+  </main>
+  <script>window.Z2H = { openFullGame() { location.href = "https://apps.apple.com/app/id6838392790?ct=site-play"; } };</script>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

@@ -69,6 +69,8 @@ export function makeState(route, mode = "heist") {
       pos: r.pos.slice(),
       normal: r.normal.slice(),
       local: r.local ? r.local.slice() : null,
+      // How far a ring pinned to a moving body went in the last step. See `crossRing`.
+      moved: [0, 0, 0],
       taken: false,
       next: i === 0,
     })),
@@ -103,6 +105,7 @@ export function makeState(route, mode = "heist") {
   };
   placeBodies(state);
   syncRings(state);
+  for (const ring of state.rings) ring.moved = [0, 0, 0];
   return state;
 }
 
@@ -128,7 +131,9 @@ function syncRings(state) {
     if (!ring.parent) continue;
     const parent = bodyById(state, ring.parent);
     if (!parent) continue;
-    ring.pos = add(parent.pos, ring.local);
+    const pos = add(parent.pos, ring.local);
+    ring.moved = sub(pos, ring.pos);
+    ring.pos = pos;
   }
 }
 
@@ -349,8 +354,17 @@ function hoopPoint(prev, next, pos, n, radius) {
   return len(lateral) <= radius ? p : null;
 }
 
-function crossRing(prev, next, ring) {
-  return hoopPoint(prev, next, ring.pos, ring.normal, ring.radius) !== null;
+/**
+ * Whether the step from `prev` to `next` goes through the ring. `moved` is how
+ * far the ring itself went in that step. A ring that rides a moon is tested in
+ * its own frame, so its motion cannot carry its plane past the comet between
+ * two steps and let a pass through the hoop go uncounted.
+ */
+function crossRing(prev, next, ring, moved = null, from = 0, to = 1) {
+  if (!moved) return hoopPoint(prev, next, ring.pos, ring.normal, ring.radius) !== null;
+  // A door splits a step: `from` and `to` are how far through the step this piece runs.
+  const at = sub(ring.pos, mul(moved, 1 - to));
+  return hoopPoint(add(prev, mul(moved, to - from)), next, at, ring.normal, ring.radius) !== null;
 }
 
 /** Rotate `v` by the shortest turn that takes the unit vector `from` onto `to`. */
@@ -379,10 +393,12 @@ function turn(v, from, to) {
  * beside an orbit and the spear is the only thing that reaches through it.
  */
 function doors(state) {
-  if (state.phase !== "play" || state.holding) return;
+  if (state.phase !== "play" || state.holding) return 0;
   // One step can reach a ring before a mouth, or a second mouth just past the first.
   // Take crossings in the order they are flown, and never re-enter the mouth just left.
   let left = null;
+  // How far through the step the comet is: 0 at its start, the far mouth after a door.
+  let at = 0;
   for (let hop = 0; hop < 4; hop++) {
     let best = null;
     for (const door of state.doors) {
@@ -394,14 +410,16 @@ function doors(state) {
       const t = len(sub(hit, state.prevPos));
       if (!best || t < best.t) best = { door, twin, hit, t };
     }
-    if (!best) return;
+    if (!best) return at;
     const { door, twin, hit } = best;
+    const span = len(sub(state.comet.pos, state.prevPos));
+    const hitAt = at + (1 - at) * (span > 0 ? best.t / span : 0);
     // What lies between here and the mouth happens first: a crash, or the next ring.
     const end = state.comet.pos;
     state.comet.pos = hit;
     collide(state);
-    if (state.phase === "play") rings(state);
-    if (state.phase !== "play") return;
+    if (state.phase === "play") rings(state, at, hitAt);
+    if (state.phase !== "play") return at;
     state.comet.pos = end;
     const into = mul(door.axis, -1);
     const vel = turn(state.comet.vel, into, twin.axis);
@@ -418,14 +436,17 @@ function doors(state) {
     state.stats.doors += 1;
     scoreEvent(state, "door", DOOR_POINTS, hit, { from: door.id, to: twin.id, out, speed: len(vel) });
     left = twin.id;
+    at = hitAt;
   }
+  return at;
 }
 
-function rings(state) {
+/** `from` and `to`: the part of this step the comet has just flown. A door splits a step in two. */
+function rings(state, from = 0, to = 1) {
   if (state.phase !== "play") return;
   const nextRing = state.rings.find((r) => !r.taken);
   if (!nextRing) return;
-  if (!crossRing(state.prevPos, state.comet.pos, nextRing)) return;
+  if (!crossRing(state.prevPos, state.comet.pos, nextRing, nextRing.moved, from, to)) return;
   nextRing.taken = true;
   state.spent = state.slung;
   const speed = len(state.comet.vel);
@@ -515,10 +536,10 @@ export function step(state, input, dt = STEP) {
   else integrateFree(state, dt, want && !input.targetId);
 
   if (state.phase !== "play") return state.events;
-  doors(state);
+  const through = doors(state);
   if (state.phase === "play") collide(state);
   if (state.phase === "play") grazes(state);
-  if (state.phase === "play") rings(state);
+  if (state.phase === "play") rings(state, through);
   if (state.phase === "play") drift(state, dt);
   if (state.phase === "play") {
     state.hint = hintFor(state);

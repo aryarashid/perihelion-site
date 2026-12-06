@@ -1,0 +1,28 @@
+{
+  "id": "./",
+  "name": "Perihelion: Comet Heist Demo",
+  "short_name": "Perihelion",
+  "description": "Sling a comet around stars in the two-route browser demo.",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["games"],
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#140e0a",
+  "background_color": "#140e0a",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
