@@ -539,10 +539,18 @@ input[type="range"] {
   color: var(--brass);
   font-size: 1.05rem;
   line-height: 1.3;
-  text-shadow: 0 1px 8px rgb(20 14 10 / 0.95);
+  text-shadow: var(--shadow);
   opacity: 0;
   transform: translateY(6px);
   transition: opacity 260ms ease, transform 260ms ease;
+}
+
+/* Outside flight (route cards, end-of-run cards, pause, story), the HUD score
+   is hidden while bottom overlays span narrow screens, so park mark toasts in
+   the clear top-right corner instead of over card text or actions. */
+#ui:has(> #hud[hidden]) > #toast {
+  top: max(18px, env(safe-area-inset-top));
+  bottom: auto;
 }
 
 @supports (bottom: anchor(top)) {
@@ -943,6 +951,12 @@ input[type="range"] {
 
   #toast { font-size: min(0.96rem, 6.5vh); }
 
+  #ui:has(> #hud[hidden]) > #toast {
+    top: max(10px, env(safe-area-inset-top));
+    right: max(16px, env(safe-area-inset-right));
+    max-width: min(22rem, calc(100% - min(27rem, 54vw) - max(16px, env(safe-area-inset-left)) - max(16px, env(safe-area-inset-right)) - 16px));
+  }
+
   #hud { --hud-top: max(10px, env(safe-area-inset-top)); }
 }
 
@@ -1009,6 +1023,10 @@ input[type="range"] {
 
   #ui:has(> #hud:not([hidden]) #hint:empty) > #toast {
     bottom: max(6px, env(safe-area-inset-bottom));
+  }
+
+  #ui:has(> #hud[hidden]) > #toast {
+    top: max(6px, env(safe-area-inset-top));
   }
 
   #tale p {
