@@ -62,6 +62,9 @@ export function createDpad(host = globalThis, opts = {}) {
   /** A write the last read stopped waiting for has since been answered: read again. */
   let rereadWanted = false;
   const lateWrites = new WeakSet();
+  /** Writes are numbered as they are sent. `landedSeq` is the newest one the host has answered. */
+  let sentSeq = 0;
+  let landedSeq = 0;
   const leaderboards = new Map();
 
   async function ensureLeaderboard(id) {
@@ -114,11 +117,16 @@ export function createDpad(host = globalThis, opts = {}) {
     if (!isValidSaveJson(json) || json === lastSavedJson) return false;
     lastSavedAt = Date.now();
     lastSavedJson = json;
+    const seq = ++sentSeq;
     const sent = (async () => sdk.saves.save(json))();
     inFlight.add(sent);
     try {
       await sent;
       retries = 0;
+      // A newer write was answered first, so this older one may have landed over
+      // it. Read the cloud again; the merge sends the newest progress back.
+      if (seq < landedSeq) lateWriteSettled();
+      else landedSeq = seq;
       return true;
     } catch {
       // A newer write may have gone out while this one was in flight.
