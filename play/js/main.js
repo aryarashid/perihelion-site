@@ -633,6 +633,9 @@ window.addEventListener("keydown", (event) => {
   pad.active = null;
   const code = eventCode(event);
   if (!code) return;
+  // Cmd and Ctrl shortcuts (copy, reload, zoom, minimize) belong to the browser, not the game.
+  // On macOS a key pressed with Cmd down never reports its key up, so tracking it would stick a hold on.
+  if ((event.metaKey || event.ctrlKey) && !/^(Shift|Control|Alt|Meta|OS)/.test(code)) return;
   if (code === "Enter" && (event.target?.closest?.("a[href]") || (typeof document !== "undefined" && document.activeElement?.closest?.("a[href]")))) return;
   if (mode === "open") {
     // Tab and bare modifiers leave the cold open intact so keyboard users can reach Fly.
@@ -735,7 +738,16 @@ window.addEventListener("keydown", (event) => {
 window.addEventListener("keyup", (event) => {
   // A menu acts on key down. Stop the browser from clicking the focused button again on key up.
   if (menuItems().length && event.target instanceof HTMLButtonElement) event.preventDefault();
-  keys.delete(eventCode(event));
+  const code = eventCode(event);
+  keys.delete(code);
+  // On macOS a key let go while Cmd is down never reports its key up. When Cmd lifts, any key
+  // still tracked may already be up. Dropping a hold mid-flight would let go of the star, so
+  // pause the flight first, as losing focus does, then drop those keys.
+  if (code.startsWith("Meta") || code.startsWith("OS")) {
+    const stale = [...keys].filter((held) => !/^(Shift|Control|Alt|Meta|OS)/.test(held));
+    if (stale.length && flying() && heldKey()) pause();
+    for (const held of stale) keys.delete(held);
+  }
 });
 document.addEventListener("focusin", (event) => {
   const items = menuItems();
