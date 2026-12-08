@@ -363,8 +363,7 @@ window.addEventListener("pointerdown", (event) => {
   if (event.pointerType !== "touch" && typeof event.buttons === "number") pointer.buttons = event.buttons;
   const target = targetElement(event);
   if (target?.closest("a, #fail")) return;
-  const taleEl = target?.closest("#tale");
-  if (taleEl && taleEl.scrollHeight > taleEl.clientHeight + 1) return;
+  if (scrollable(target?.closest("#tale"))) return;
   if (mode === "open") {
     if (target?.closest("#open-fly")) return;
     closeOpen();
@@ -428,13 +427,24 @@ function chord(event) {
 function targetElement(event) {
   return event.target instanceof Element ? event.target : event.target?.parentElement;
 }
+function scrollable(el) {
+  return Boolean(el && el.scrollHeight > el.clientHeight + 1);
+}
 window.addEventListener("touchstart", (event) => {
   audio.unlock();
-  if (targetElement(event)?.closest("a, #fail, button, input, label, .sheet, .panel, #tale")) return;
+  const target = targetElement(event);
+  if (target?.closest("a, #fail, button, input, label, .sheet")) return;
+  const panel = target?.closest(".panel");
+  if (panel && (panel !== ui.card || cardMenu() || unlockOffer || scrollable(panel))) return;
+  if (scrollable(target?.closest("#tale"))) return;
   event.preventDefault();
 }, { passive: false });
 window.addEventListener("touchmove", (event) => {
-  if (targetElement(event)?.closest("#fail, input, .sheet, .panel, #tale")) return;
+  const target = targetElement(event);
+  if (target?.closest("#fail, input, .sheet")) return;
+  const panel = target?.closest(".panel");
+  if (panel && (panel !== ui.card || cardMenu() || unlockOffer || scrollable(panel))) return;
+  if (scrollable(target?.closest("#tale"))) return;
   event.preventDefault();
 }, { passive: false });
 document.addEventListener("gesturestart", (event) => event.preventDefault());
