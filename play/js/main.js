@@ -80,7 +80,7 @@ const ui = {
   routes: $("#routes"), routeNote: $("#route-note"), best: $("#best"),
   markList: $("#mark-list"), marksBack: $("#marks-back"),
   volume: $("#volume"), music: $("#music"), shake: $("#shake"), hapticsRow: $("#haptics-row"), haptics: $("#haptics"), hints: $("#hints"),
-  quality: $("#quality"), settingsBack: $("#settings-back"),
+  quality: $("#quality"), privacyLink: $("#privacy-link"), termsLink: $("#terms-link"), settingsBack: $("#settings-back"),
   unlock: $("#unlock"), restore: $("#restore"), version: $("#version"), inputHelp: $("#input-help"), storeNote: $("#store-note"),
   route: $("#route-label"), pips: $("#pips"), ringsStatus: $("#rings-status"), score: $("#score"), chain: $("#chain"),
   chainX: $("#chain-x"), chainBar: document.querySelector("#chain-bar i"),
@@ -521,7 +521,7 @@ function menuItems() {
   if (unlockOffer) return usable([ui.full, ui.again, ui.back]);
   if (mode === "title") {
     if (sheet === "marks") return [ui.marksBack];
-    if (sheet === "settings") return usable([ui.volume, ui.music, ui.shake, ui.haptics, ui.hints, ui.quality, ui.unlock, ui.restore, ui.settingsBack]);
+    if (sheet === "settings") return usable([ui.volume, ui.music, ui.shake, ui.haptics, ui.hints, ui.quality, ui.privacyLink, ui.termsLink, ui.unlock, ui.restore, ui.settingsBack]);
     return [ui.fly, ui.openMarks, ui.openSettings, ...ui.routes.querySelectorAll("button")];
   }
   if (mode === "pause") return usable([ui.resume, ui.restart, ui.quit]);
