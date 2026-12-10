@@ -196,6 +196,155 @@ main:focus {
   max-width: 42ch;
 }
 
+.overview,
+.more-games {
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 2.25rem max(24px, env(safe-area-inset-right)) 3rem max(24px, env(safe-area-inset-left));
+  border-top: 1px solid var(--rule);
+}
+
+.overview h2,
+.more-games h2 {
+  margin: 0;
+}
+
+.overview-grid {
+  margin-top: 1.25rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1.5rem 2rem;
+}
+
+.overview-item {
+  min-width: 0;
+}
+
+.overview-item h3,
+.game-card h3 {
+  margin: 0;
+  font-family: var(--title-face);
+  font-size: 1.12rem;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: var(--bone);
+  overflow-wrap: break-word;
+}
+
+.overview-item p {
+  margin-top: 0.5rem;
+  font-size: 0.98rem;
+  line-height: 1.55;
+  color: var(--dim);
+  max-width: none;
+}
+
+.more-games-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+}
+
+.more-games-lede {
+  margin-top: 0.45rem;
+  font-size: 0.98rem;
+  line-height: 1.5;
+  color: var(--dim);
+  max-width: 54ch;
+}
+
+.studio-inline {
+  color: var(--bone);
+  text-decoration: none;
+  border-bottom: 1.5px solid var(--verd);
+  padding-bottom: 1px;
+  transition: background-color 160ms ease;
+}
+
+.studio-inline:hover {
+  background: rgb(31 168 146 / 0.18);
+}
+
+.studio-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 2px;
+  color: var(--brass);
+  font-size: 1rem;
+  text-decoration: none;
+  border-bottom: 1.5px solid rgb(224 161 90 / 0.55);
+  overflow-wrap: anywhere;
+  transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease;
+}
+
+.studio-link:hover {
+  color: var(--bone);
+  border-bottom-color: var(--brass);
+  background: rgb(224 161 90 / 0.14);
+}
+
+.game-list {
+  list-style: none;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  max-width: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+}
+
+.game-card {
+  margin: 0;
+  min-width: 0;
+  padding: 1rem 1.1rem 0.75rem;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: rgb(243 236 223 / 0.03);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.game-card p {
+  margin-top: 0.35rem;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  color: var(--dim);
+  max-width: none;
+}
+
+.game-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 1rem;
+}
+
+.game-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 2px;
+  color: var(--bone);
+  font-size: 0.95rem;
+  text-decoration: none;
+  border-bottom: 1.5px solid var(--verd);
+  overflow-wrap: anywhere;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+
+.game-links a:hover {
+  background: rgb(31 168 146 / 0.18);
+}
+
 .home .site-foot {
   max-width: 60rem;
   margin: 0 auto;
@@ -597,8 +746,16 @@ li::marker {
 
   .actions .action-primary,
   .actions .action-play,
+  .studio-inline,
+  .studio-link,
+  .game-links a,
   .doc main a {
     border-bottom-color: LinkText;
+  }
+
+  .game-card {
+    background: Canvas;
+    border-color: CanvasText;
   }
 
   .actions .action-quiet {
